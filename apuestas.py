@@ -346,6 +346,12 @@ def resultados_mensuales(df_omie_diario, año_spo, combo_omip):
         )
     )
 
+    # La ausencia de apuesta es distinta de un payoff de cero.
+    participacion = pd.crosstab(df_payoff['nombre'], df_payoff['mes_apuesta'])
+    participacion = participacion.reindex(
+        index=df_payoff_mensual.index, columns=df_payoff_mensual.columns, fill_value=0
+    )
+
     #meses_unicos = df_payoff['mes_apuesta'].unique().tolist()
     #orden_meses = sorted(df_payoff['mes_apuesta'].unique())
     #df_payoff_mensual = df_payoff_mensual[orden_meses]
@@ -356,26 +362,34 @@ def resultados_mensuales(df_omie_diario, año_spo, combo_omip):
 
     df_payoff_mensual_format = df_payoff_mensual.copy()
     columnas_a_formatear = [col for col in df_payoff_mensual_format.columns if col in horas_meses or col == "payoff_jugador" or col=='Total']
-    df_payoff_mensual_format[columnas_a_formatear] = df_payoff_mensual_format[columnas_a_formatear].applymap(lambda x: f"{x:,.0f}".replace(",", "."))
+    df_payoff_mensual_format.loc[:, participacion.columns] = df_payoff_mensual_format.loc[:, participacion.columns].mask(participacion.eq(0), 'NP')
 
     def color_texto(val):
-        if isinstance(val, str):
-            num = float(val.replace(".", ""))
-            if num > 0:
+        if pd.notna(val) and val != 'NP':
+            if val > 0:
                 return "color: lightgreen; font-weight: bold;"
-            elif num < 0:
+            elif val < 0:
                 return "color: red; font-weight: bold;"
             else:
-                return "color: black;"
+                return "color: #e6b800; font-weight: bold;"
         return ""
 
     # Aplicar formato de colores a las columnas de meses y payoff
-    df_payoff_mensual_format = df_payoff_mensual_format.style.applymap(color_texto, subset=columnas_a_formatear)
+    def estilo_payoffs(datos):
+        def color_celda(val):
+            if val == 'NP':
+                return 'background-color: #666666;'
+            return color_texto(val)
+
+        return datos.style.format(
+            lambda x: x if x == 'NP' else f"{x:,.0f}".replace(",", "."),
+            subset=columnas_a_formatear, na_rep='NP'
+        ).applymap(color_celda, subset=columnas_a_formatear)
 
     print ('df_payoff_mensual_format')
     print (df_payoff_mensual_format)
    
-    return df_ranking_mensual_spo, df_acum_porc, df_omie_mensual, df_omie_mensual_spo, df_ranking_mensual_podio, df_ranking_mensual_nombre, df_payoff_mensual_format
+    return df_ranking_mensual_spo, df_acum_porc, df_omie_mensual, df_omie_mensual_spo, df_ranking_mensual_podio, df_ranking_mensual_nombre, (df_payoff_mensual_format, estilo_payoffs)
 
 
 def obtener_omie_omip(df_omie_mensual, combo_omip):
@@ -1437,9 +1451,9 @@ def enviar_info(destinatario, nombre, mes, cuerpo, ultimo_dia_registro, hoy_mañ
 #cambiar a True manualmente de momento para enviar emails
 #flag_envio = True
 flag_envio = False
-mes = 'nov-26'
-cuerpo = 'cuerpo3'
-ultimo_dia_registro = 'viernes 30 de octubre'
+mes = 'dic-26'
+cuerpo = 'cuerpo1'
+ultimo_dia_registro = 'domingo 29 de noviembre'
 hoy_mañana = 'hoy'
 #hoy_mañana = 'mañana'
 

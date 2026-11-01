@@ -153,7 +153,7 @@ if 'error_message' in st.session_state:
 
 #st.warning('¡Plazo abierto para la **#minipower feb-25!** Accede a través de la pestaña "Predicciones" ',icon="⚠️")
 
-tab1, tab2, tab3, tab4, tab5, tab6 =st.tabs(['MiniPowerOMIE', 'Power Range', 'SuperPowerOMIE', 'Estadísticas', 'OMIP', 'Predicciones'])
+tab1, tab2, tab3, tab_payoffs, tab4, tab5, tab6 = st.tabs(['MiniPowerOMIE', 'Power Range', 'SuperPowerOMIE', 'Payoffs', 'Estadísticas', 'OMIP', 'Predicciones'])
 
 
 #CLASIFICACIÓN MENSUAL, GRÁFICO DE OMIE Y VIRTUALS DEL MES++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
@@ -462,13 +462,18 @@ with tab3:
     
     st.plotly_chart(graf_omie_omip)
 
+with tab_payoffs:
     st.subheader('Tabla de payoffs', divider = 'rainbow')
     st.info(('Mira la tabla de abajo. Aquí tienes tus ganancias o pérdidas en función de tus coberturas OMIP. '
              '**:red[Rojo]** significa pérdidas y **:green[Verde]** son ganancias. '
              'En euros.')
              , icon = "ℹ️")
     
-    st.dataframe(df_payoffs)
+    solo_aspirantes = st.toggle('Sólo aspirantes al MVPStarPower')
+    datos_payoffs, estilo_payoffs = df_payoffs
+    if solo_aspirantes:
+        datos_payoffs = datos_payoffs.loc[datos_payoffs.index.isin(lista_starpowers)]
+    st.dataframe(estilo_payoffs(datos_payoffs), height=38 + 35 * len(datos_payoffs))
 
 # ESTADÍSTICAS-------------------------------------------------------------------------------
 with tab4:
@@ -590,8 +595,8 @@ with tab5:
 
 # APUESTAS --------------------------------------------------------------------------------------------------------------------------------
 #provisional
-#mes_apuesta = None
-mes_apuesta = 'nov-26'
+mes_apuesta = None
+#mes_apuesta = 'dic-26'
 
 
 with tab6:
