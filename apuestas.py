@@ -300,7 +300,9 @@ def resultados_mensuales(df_omie_diario, año_spo, combo_omip):
 
     #df usado para los payoff-------------------------------------------------------------------------------------
     df_payoff = df_omie_mensual_spo.copy()
-    df_payoff['omip'] = df_payoff['mes_apuesta'].map(combo_omip)
+    df_payoff['omip'] = pd.to_numeric(
+        df_payoff['mes_apuesta'].astype('object').map(combo_omip), errors='coerce'
+    )
     df_payoff = pd.merge(st.session_state.df_apuestas, df_payoff, on = 'mes_apuesta', how = 'inner')
     df_payoff = df_payoff.drop(columns=['fecha_apuesta'])
 
@@ -318,7 +320,9 @@ def resultados_mensuales(df_omie_diario, año_spo, combo_omip):
         'sep-26': 720, 'oct-26': 744, 'nov-26': 720, 'dic-26': 744
         }
     
-    df_payoff['horas_mes'] = df_payoff['mes_apuesta'].map(horas_meses)
+    df_payoff['horas_mes'] = pd.to_numeric(
+        df_payoff['mes_apuesta'].astype('object').map(horas_meses), errors='coerce'
+    )
     df_payoff['coste_omie'] = df_payoff['horas_mes'] * df_payoff['omie']
     df_payoff['coste_omip'] = df_payoff['horas_mes'] * df_payoff['omip']
 
