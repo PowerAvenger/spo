@@ -408,7 +408,13 @@ with tab3:
     
 
     #df_omie_omip = obtener_omie_omip(df_omie_mensual, combo_omip)
-    df_ranking_mensual, df_acum_porc, df_omie_mensual_total, df_omie_mensual, df_ranking_mensual_podio, df_ranking_mensual, df_payoffs = resultados_mensuales(df_omie_diario, sufijo_año_spo, combo_omip)
+    penalizar_no_cubrirse = st.session_state.get(
+        'payoffs_penalizar_no_cubrirse', False
+    )
+    df_ranking_mensual, df_acum_porc, df_omie_mensual_total, df_omie_mensual, df_ranking_mensual_podio, df_ranking_mensual, df_payoffs = resultados_mensuales(
+        df_omie_diario, sufijo_año_spo, combo_omip,
+        penalizar_no_cubrirse=penalizar_no_cubrirse,
+    )
 
     
     df_porra_desvios_porc, lista_starpowers, num_starpowers, ultimo_mes_porra, num_meses_porra = obtener_clasificacion_porc(df_acum_porc, sufijo_año_spo)
@@ -470,6 +476,14 @@ with tab_payoffs:
              , icon = "ℹ️")
     
     solo_aspirantes = st.toggle('Sólo aspirantes al MVPStarPower')
+    st.toggle(
+        'Penalización por no cubrirse',
+        key='payoffs_penalizar_no_cubrirse',
+        help=(
+            'Cuando OMIE supera OMIP, una predicción por debajo de OMIP '
+            'recibe el diferencial negativo OMIP − OMIE, en euros.'
+        ),
+    )
     datos_payoffs, estilo_payoffs = df_payoffs
     if solo_aspirantes:
         datos_payoffs = datos_payoffs.loc[datos_payoffs.index.isin(lista_starpowers)]

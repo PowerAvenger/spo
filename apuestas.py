@@ -217,7 +217,10 @@ def obtener_omie_diario():
     
 # los resultados mensuales se usan en la clasificación anual. Se selecciona el año de la spo
 # año_spo son las dos últimas cifras del año, 24 ó 25
-def resultados_mensuales(df_omie_diario, año_spo, combo_omip):
+def resultados_mensuales(
+    df_omie_diario, año_spo, combo_omip,
+    penalizar_no_cubrirse=False,
+):
 
     meses_personalizados = [
         "ene-24", "feb-24", "mar-24", "abr-24", "may-24", "jun-24",
@@ -328,7 +331,22 @@ def resultados_mensuales(df_omie_diario, año_spo, combo_omip):
 
     df_payoff['payoff_consumidor'] = df_payoff['coste_omie'] - df_payoff['coste_omip']
 
-    df_payoff['payoff_jugador'] = np.where(df_payoff['apuesta'] < df_payoff['omip'],0, df_payoff['payoff_consumidor'])
+    # La unidad de la tabla es el euro: la penalización se calcula con el
+    # diferencial OMIE-OMIP multiplicado por las horas del mes.
+    df_payoff['penalizacion_no_cubrirse'] = (
+        bool(penalizar_no_cubrirse)
+        & (df_payoff['omie'] > df_payoff['omip'])
+        & (df_payoff['apuesta'] < df_payoff['omip'])
+    )
+    df_payoff['payoff_jugador'] = np.where(
+        df_payoff['penalizacion_no_cubrirse'],
+        df_payoff['coste_omip'] - df_payoff['coste_omie'],
+        np.where(
+            df_payoff['apuesta'] < df_payoff['omip'],
+            0,
+            df_payoff['payoff_consumidor'],
+        ),
+    )
 
     meses_presentes = df_payoff['mes_apuesta'].unique().tolist()
     meses_ordenados = [m for m in meses_personalizados if m in meses_presentes]   
@@ -355,6 +373,18 @@ def resultados_mensuales(df_omie_diario, año_spo, combo_omip):
     participacion = participacion.reindex(
         index=df_payoff_mensual.index, columns=df_payoff_mensual.columns, fill_value=0
     )
+    penalizaciones = (
+        df_payoff.pivot_table(
+            index='nombre', columns='mes_apuesta',
+            values='penalizacion_no_cubrirse', aggfunc='max', fill_value=False,
+        )
+        .reindex(
+            index=df_payoff_mensual.index,
+            columns=df_payoff_mensual.columns,
+            fill_value=False,
+        )
+        .astype(bool)
+    )
 
     #meses_unicos = df_payoff['mes_apuesta'].unique().tolist()
     #orden_meses = sorted(df_payoff['mes_apuesta'].unique())
@@ -380,15 +410,23 @@ def resultados_mensuales(df_omie_diario, año_spo, combo_omip):
 
     # Aplicar formato de colores a las columnas de meses y payoff
     def estilo_payoffs(datos):
-        def color_celda(val):
-            if val == 'NP':
-                return 'background-color: #666666;'
-            return color_texto(val)
+        def estilo_columna(columna):
+            es_mes = columna.name in penalizaciones.columns
+            return [
+                (
+                    'color: lightskyblue; font-weight: bold;'
+                    if es_mes and bool(penalizaciones.loc[indice, columna.name])
+                    else 'background-color: #666666;'
+                    if valor == 'NP'
+                    else color_texto(valor)
+                )
+                for indice, valor in columna.items()
+            ]
 
         return datos.style.format(
             lambda x: x if x == 'NP' else f"{x:,.0f}".replace(",", "."),
             subset=columnas_a_formatear, na_rep='NP'
-        ).applymap(color_celda, subset=columnas_a_formatear)
+        ).apply(estilo_columna, subset=columnas_a_formatear)
 
     print ('df_payoff_mensual_format')
     print (df_payoff_mensual_format)
@@ -1456,7 +1494,7 @@ def enviar_info(destinatario, nombre, mes, cuerpo, ultimo_dia_registro, hoy_mañ
 #flag_envio = True
 flag_envio = False
 mes = 'dic-26'
-cuerpo = 'cuerpo1'
+cuerpo = 'cuerpo3'
 ultimo_dia_registro = 'domingo 29 de noviembre'
 hoy_mañana = 'hoy'
 #hoy_mañana = 'mañana'
