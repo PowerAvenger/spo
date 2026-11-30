@@ -609,8 +609,8 @@ with tab5:
 
 # APUESTAS --------------------------------------------------------------------------------------------------------------------------------
 #provisional
-#mes_apuesta = None
-mes_apuesta = 'dic-26'
+mes_apuesta = None
+#mes_apuesta = 'dic-26'
 
 
 with tab6:
