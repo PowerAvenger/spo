@@ -6,15 +6,112 @@ decorador ``st.cache`` que la dependencia dejó obsoleto.
 """
 
 import base64
+import importlib.util
 import os
+from datetime import datetime, timedelta
+from pathlib import Path
 from typing import MutableMapping, Optional, Tuple
+from urllib.parse import unquote
 
 import streamlit as st
 from cryptography import fernet
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
-from streamlit_cookies_manager import CookieManager
+from streamlit.components.v1 import components
+
+
+_package_spec = importlib.util.find_spec("streamlit_cookies_manager")
+if _package_spec is None or _package_spec.submodule_search_locations is None:
+    raise ImportError("No se encontró la dependencia streamlit-cookies-manager.")
+
+_component_build_path = Path(
+    next(iter(_package_spec.submodule_search_locations))
+) / "build"
+_component_func = components.declare_component(
+    "CookieManager.sync_cookies",
+    path=str(_component_build_path),
+)
+
+
+class CookieManager(MutableMapping[str, str]):
+    """Acceso al componente de cookies sin importar su módulo obsoleto."""
+
+    def __init__(self, *, path: str = None, prefix: str = ""):
+        self._queue = st.session_state.setdefault("CookieManager.queue", {})
+        self._prefix = prefix
+        raw_cookie = self._run_component(
+            save_only=False, key="CookieManager.sync_cookies"
+        )
+        self._cookies = parse_cookies(raw_cookie) if raw_cookie is not None else None
+        if self._cookies is not None:
+            self._clean_queue()
+        self._default_expiry = datetime.now() + timedelta(days=365)
+        self._path = path if path is not None else "/"
+
+    def ready(self) -> bool:
+        return self._cookies is not None
+
+    def save(self):
+        if self._queue:
+            self._run_component(
+                save_only=True, key="CookieManager.sync_cookies.save"
+            )
+
+    def _run_component(self, save_only: bool, key: str):
+        queue = {self._prefix + k: v for k, v in self._queue.items()}
+        return _component_func(queue=queue, saveOnly=save_only, key=key)
+
+    def _clean_queue(self):
+        for name, spec in list(self._queue.items()):
+            if self._cookies.get(self._prefix + name) == spec["value"]:
+                del self._queue[name]
+
+    def __getitem__(self, key: str) -> str:
+        return self._get_cookies()[key]
+
+    def __iter__(self):
+        return iter(self._get_cookies())
+
+    def __len__(self) -> int:
+        return len(self._get_cookies())
+
+    def __setitem__(self, key: str, value: str) -> None:
+        if self._cookies.get(key) != value:
+            self._queue[key] = {
+                "value": value,
+                "expires_at": self._default_expiry.isoformat(),
+                "path": self._path,
+            }
+
+    def __delitem__(self, key: str) -> None:
+        if key in self._cookies:
+            self._queue[key] = {"value": None, "path": self._path}
+
+    def _get_cookies(self):
+        if self._cookies is None:
+            raise RuntimeError("Las cookies aún no están disponibles.")
+        cookies = {
+            key[len(self._prefix):]: value
+            for key, value in self._cookies.items()
+            if key.startswith(self._prefix)
+        }
+        for name, spec in self._queue.items():
+            if spec["value"] is None:
+                cookies.pop(name, None)
+            else:
+                cookies[name] = spec["value"]
+        return cookies
+
+
+def parse_cookies(raw_cookie: str) -> dict[str, str]:
+    cookies = {}
+    for part in raw_cookie.split(";"):
+        part = part.strip()
+        if part:
+            name, value = part.split("=", 1)
+            cookies[unquote(name)] = unquote(value)
+    return cookies
 
 
 @st.cache_data(show_spinner=False)
