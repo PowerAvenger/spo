@@ -20,6 +20,631 @@ if "cache_cleared" not in st.session_state:
 
 if 'client' not in st.session_state: 
     st.session_state.client = autenticar_google_sheets()
+
+
+def cargar_historicos_meff():
+    """Carga MEFF una sola vez, preservando los valores numéricos originales."""
+    if 'worksheet_meff' not in st.session_state or 'df_historicos_FTB' not in st.session_state:
+        spreadsheet_id_meff = st.secrets['ID_DRIVE_MEFF']
+        st.session_state.worksheet_meff = (
+            st.session_state.client.open_by_key(spreadsheet_id_meff).sheet1
+        )
+        datos_meff = st.session_state.worksheet_meff.get_all_records(
+            value_render_option='UNFORMATTED_VALUE'
+        )
+        st.session_state.df_historicos_FTB = pd.DataFrame(datos_meff)
+        st.session_state.df_historicos_FTB['Fecha'] = pd.to_datetime(
+            st.session_state.df_historicos_FTB['Fecha'],
+            format='%Y-%m-%d',
+            errors='coerce',
+        )
+        st.session_state.ultimo_registro_meff = (
+            st.session_state.df_historicos_FTB['Fecha'].max().date()
+        )
+
+
+def cargar_cierres():
+    spreadsheet_id_cierres = st.secrets['ID_DRIVE_COBERTURAS']
+    st.session_state.worksheet_cierres = (
+        st.session_state.client.open_by_key(spreadsheet_id_cierres).sheet1
+    )
+    datos_cierres = st.session_state.worksheet_cierres.get_all_records(
+        value_render_option='UNFORMATTED_VALUE'
+    )
+    st.session_state.df_cierres = pd.DataFrame(datos_cierres)
+    if not st.session_state.get('formato_precios_cierres_aplicado', False):
+        st.session_state.worksheet_cierres.format(
+            'E2:E', {'numberFormat': {'type': 'NUMBER', 'pattern': '0.00'}}
+        )
+        st.session_state.formato_precios_cierres_aplicado = True
+    if st.session_state.df_cierres.empty and not list(st.session_state.df_cierres.columns):
+        cabeceras = st.session_state.worksheet_cierres.row_values(1)
+        st.session_state.df_cierres = pd.DataFrame(columns=cabeceras)
+
+
+def crear_aro_cobertura(porcentaje_cubierto):
+    porcentaje_cubierto = max(0, min(100, float(porcentaje_cubierto)))
+    radio = 18
+    circunferencia = 2 * math.pi * radio
+    tramo_cubierto = circunferencia * porcentaje_cubierto / 100
+    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+        <circle cx="24" cy="24" r="{radio}" fill="none" stroke="#374151" stroke-width="8"/>
+        <circle cx="24" cy="24" r="{radio}" fill="none" stroke="#f28e2b" stroke-width="8"
+            stroke-dasharray="{tramo_cubierto:.2f} {circunferencia:.2f}"
+            transform="rotate(-90 24 24)"/>
+        <text x="24" y="28" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#f8fafc">{porcentaje_cubierto:.0f}%</text>
+    </svg>'''
+    imagen = base64.b64encode(svg.encode('utf-8')).decode('utf-8')
+    return f'data:image/svg+xml;base64,{imagen}'
+
+
+def seleccionar_producto_operar():
+    clic = st.session_state.get('gestionar_producto_operar')
+    cartera = st.session_state.get('cartera_operar')
+    if clic is not None and cartera is not None:
+        st.session_state.producto_operar_seleccionado = cartera.iloc[
+            clic['row']
+        ]['entrega']
+
+
+def limpiar_producto_operar():
+    entrega = st.session_state.pop('producto_operar_seleccionado', None)
+    if entrega:
+        st.session_state.pop(f'cierre_pendiente_{entrega}', None)
+
+
+@st.dialog(
+    'Gestionar producto',
+    width='large',
+    on_dismiss=limpiar_producto_operar,
+)
+def gestionar_producto_operar(entrega, mes_entrega, df_futuros):
+    df_omie_vacio = pd.DataFrame(columns=['mes_apuesta', 'omie'])
+    graf_cierres, _, _, _, df_futuro_cierre = obtener_datos_mes_entrega(
+        df_futuros,
+        mes_entrega,
+        entrega,
+        df_omie_vacio,
+    )
+    for serie in graf_cierres.data:
+        serie.visible = serie.name == 'omip'
+    graf_cierres.update_xaxes(rangeslider_visible=False)
+    graf_cierres.update_layout(
+        font=dict(size=16),
+        hoverlabel=dict(font=dict(size=16)),
+        legend=dict(
+            orientation='h', yanchor='bottom', y=1.02,
+            xanchor='center', x=0.5, title_text='', font=dict(size=16),
+        ),
+    )
+    graf_cierres.update_xaxes(tickfont=dict(size=14), title_font=dict(size=16))
+    graf_cierres.update_yaxes(tickfont=dict(size=14), title_font=dict(size=16))
+
+    ultimo_precio = df_futuro_cierre.iloc[-1]['Precio']
+    fecha_cotizacion = df_futuro_cierre.iloc[-1]['Fecha']
+    st.caption(
+        'Fecha último registro OMIP disponible: '
+        f':blue[{fecha_cotizacion.strftime("%d.%m.%Y")}]. '
+        f'Último precio: :blue[{ultimo_precio:.2f}] €/MWh.'
+    )
+    usar_escala_completa = st.checkbox(
+        'Usar escala Y completa',
+        value=False,
+        key=f'operar_escala_y_completa_{entrega}',
+    )
+    if usar_escala_completa:
+        graf_cierres.update_yaxes(rangemode='tozero')
+    st.plotly_chart(
+        graf_cierres,
+        use_container_width=True,
+        key=f'grafico_detalle_operar_{entrega}',
+    )
+
+    if st.session_state.nombre == 'Invitad@':
+        st.info('Regístrate para poder registrar cierres.', icon='ℹ️')
+        if st.button('Cerrar', use_container_width=True):
+            st.session_state.pop('producto_operar_seleccionado', None)
+            st.rerun()
+        return
+
+    cargar_cierres()
+    df_cierres_usuario = st.session_state.df_cierres[
+        (st.session_state.df_cierres['nombre'] == st.session_state.nombre)
+        & (st.session_state.df_cierres['entrega'] == entrega)
+    ].copy()
+    porcentaje_cerrado = pd.to_numeric(
+        df_cierres_usuario['porcentaje_cubierto'], errors='coerce'
+    ).fillna(0).sum()
+    porcentaje_disponible = max(0, 100 - porcentaje_cerrado)
+    opciones_porcentaje = list(range(10, int(porcentaje_disponible) + 1, 10))
+
+    col_cerrado, col_abierto = st.columns(2)
+    col_cerrado.metric('Cerrado', f'{porcentaje_cerrado:.0f}%')
+    col_abierto.metric('Abierto', f'{porcentaje_disponible:.0f}%')
+
+    clave_pendiente = f'cierre_pendiente_{entrega}'
+    cierre_pendiente = st.session_state.get(clave_pendiente)
+    if cierre_pendiente:
+        st.warning(
+            f'Vas a cerrar el {cierre_pendiente["porcentaje"]}% de {entrega} '
+            f'a {cierre_pendiente["precio"]:.2f} €/MWh.'
+        )
+        col_cancelar, col_confirmar = st.columns(2)
+        if col_cancelar.button('Cancelar', use_container_width=True):
+            st.session_state.pop(clave_pendiente, None)
+            st.rerun()
+        if col_confirmar.button(
+            'Confirmar cierre', type='primary', use_container_width=True
+        ):
+            st.session_state.worksheet_cierres.append_row([
+                datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+                st.session_state.nombre,
+                entrega,
+                cierre_pendiente['porcentaje'],
+                round(float(cierre_pendiente['precio']), 2),
+                cierre_pendiente['fecha_cotizacion'].strftime('%Y-%m-%d'),
+            ])
+            st.session_state.pop(clave_pendiente, None)
+            st.session_state.pop('producto_operar_seleccionado', None)
+            cargar_cierres()
+            st.rerun()
+    elif opciones_porcentaje:
+        porcentaje_cierre = st.selectbox(
+            'Porcentaje a cerrar',
+            options=opciones_porcentaje,
+            format_func=lambda porcentaje: f'{porcentaje}%',
+            key=f'cierres_porcentaje_{entrega}',
+        )
+        if st.button(
+            f'Registrar cierre del {porcentaje_cierre}%',
+            type='primary',
+            use_container_width=True,
+        ):
+            st.session_state[clave_pendiente] = {
+                'porcentaje': porcentaje_cierre,
+                'precio': ultimo_precio,
+                'fecha_cotizacion': fecha_cotizacion,
+            }
+            st.rerun()
+    else:
+        st.success('Tienes el 100% de este producto cerrado.')
+
+    if porcentaje_disponible > 0 and not cierre_pendiente:
+        texto_abierto = (
+            'Me mantengo abierto al 100%'
+            if porcentaje_disponible == 100
+            else f'Me mantengo abierto en el {porcentaje_disponible:.0f}% restante'
+        )
+        if st.button(texto_abierto, use_container_width=True):
+            st.session_state.worksheet_cierres.append_row([
+                datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+                st.session_state.nombre,
+                entrega,
+                0,
+                '',
+                '',
+            ])
+            st.session_state.pop('producto_operar_seleccionado', None)
+            cargar_cierres()
+            st.rerun()
+
+    if st.button('Cerrar', use_container_width=True):
+        st.session_state.pop(clave_pendiente, None)
+        st.session_state.pop('producto_operar_seleccionado', None)
+        st.rerun()
+
+if "nombre" not in st.session_state:
+    st.switch_page("spo.py")
+    st.stop()
+
+st.title(f'¡Hola, :blue[{st.session_state.nombre}]!')
+
+modo_juego = st.segmented_control(
+    'Modalidad',
+    options=['Coberturas', 'Predicciones'],
+    default='Coberturas',
+    key='modo_juego',
+    label_visibility='collapsed',
+)
+
+if modo_juego != 'Coberturas':
+    limpiar_producto_operar()
+
+if modo_juego == 'Coberturas':
+    st.markdown(
+        """
+        <style>
+        .coberpower-banner {
+            align-items: center;
+            background: linear-gradient(110deg, #b9470c, #6f2108);
+            border-radius: 10px;
+            box-sizing: border-box;
+            display: flex;
+            gap: 18px;
+            min-height: 72px;
+            padding: 14px 20px;
+        }
+        .coberpower-brand {
+            color: #ffffff;
+            font-size: 28px;
+            font-weight: 800;
+            letter-spacing: -1.4px;
+            line-height: 1;
+            white-space: nowrap;
+        }
+        .coberpower-brand span {
+            background: linear-gradient(90deg, #28e5f3, #4ab7ff);
+            background-clip: text;
+            -webkit-background-clip: text;
+            color: transparent;
+        }
+        .coberpower-divider {
+            align-self: stretch;
+            border-left: 1px solid #6d8aa0;
+        }
+        .coberpower-copy {
+            color: #ffffff;
+            flex: 1;
+            font-size: 19px;
+            line-height: 1.15;
+        }
+        .coberpower-copy strong {
+            color: #29dff4;
+            display: block;
+            font-size: 16px;
+            letter-spacing: 1.5px;
+        }
+        .coberpower-year {
+            color: #33d8f1;
+            font-size: 27px;
+            font-weight: 800;
+        }
+        .coberpower-new {
+            background: #ffbf2f;
+            border-radius: 5px;
+            color: #172d42;
+            font-size: 13px;
+            font-weight: 900;
+            letter-spacing: 1px;
+            padding: 4px 7px;
+            transform: rotate(-7deg);
+        }
+        @media (max-width: 620px) {
+            .coberpower-banner { gap: 12px; padding: 12px; }
+            .coberpower-brand { font-size: 22px; }
+            .coberpower-copy { font-size: 16px; }
+            .coberpower-copy strong { font-size: 12px; }
+            .coberpower-new { font-size: 10px; padding: 3px 5px; }
+            .coberpower-year { font-size: 22px; }
+        }
+        </style>
+        <div class="coberpower-banner">
+            <div class="coberpower-brand"><span>COBER</span>POWER</div>
+            <div class="coberpower-divider"></div>
+            <div class="coberpower-copy"><strong>¡ESTRENAMOS JUEGO!</strong>¿Cierras o te la juegas?</div>
+            <div class="coberpower-new">NEW</div>
+            <div class="coberpower-year">2027</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    tab_futuros, tab_operar, tab_cierres = st.tabs(
+        ['Futuros', 'Operar', 'Cierres']
+    )
+
+    with tab_futuros:
+        st.subheader('Futuros OMIP 2027', divider='rainbow')
+        st.info(
+            'Consulta la evolución de los productos mensuales disponibles para 2027.',
+            icon='ℹ️',
+        )
+
+        cargar_historicos_meff()
+        df_futuros_2027, indice_entregas, entregas, _ = obtener_meff_mensual()
+        entregas_2027 = [entrega for entrega in entregas if entrega.endswith('-27')]
+
+        if not entregas_2027:
+            st.warning('No hay futuros mensuales de 2027 disponibles todavía.')
+        else:
+            entrega_cobertura = st.selectbox(
+                'Selecciona el mes de entrega',
+                options=entregas_2027,
+                key='coberturas_entrega_seleccionada',
+            )
+            mes_entrega = indice_entregas[entrega_cobertura]
+            df_omie_vacio = pd.DataFrame(columns=['mes_apuesta', 'omie'])
+            graf_futuros, _, _, _, df_futuro_seleccionado = obtener_datos_mes_entrega(
+                df_futuros_2027,
+                mes_entrega,
+                entrega_cobertura,
+                df_omie_vacio,
+            )
+            for serie in graf_futuros.data:
+                serie.visible = serie.name == 'omip'
+            graf_futuros.update_xaxes(rangeslider_visible=False)
+            graf_futuros.update_layout(
+                font=dict(size=16),
+                hoverlabel=dict(font=dict(size=16)),
+                legend=dict(
+                    orientation='h', yanchor='bottom', y=1.02,
+                    xanchor='center', x=0.5, title_text='', font=dict(size=16)
+                )
+            )
+            graf_futuros.update_xaxes(tickfont=dict(size=14), title_font=dict(size=16))
+            graf_futuros.update_yaxes(tickfont=dict(size=14), title_font=dict(size=16))
+            ultimo_precio = df_futuro_seleccionado.iloc[-1]['Precio']
+            if len(df_futuro_seleccionado) < 2:
+                texto_variacion = ':gray[Sin sesión anterior disponible.]'
+            else:
+                precio_anterior = df_futuro_seleccionado.iloc[-2]['Precio']
+                variacion = ultimo_precio - precio_anterior
+                variacion_pct = variacion * 100 / precio_anterior
+                if variacion < 0:
+                    texto_variacion = (
+                        f':green[▼ {variacion:.2f}] €/MWh '
+                        f'(:green[{variacion_pct:.2f}%])'
+                    )
+                elif variacion > 0:
+                    texto_variacion = (
+                        f':red[▲ +{variacion:.2f}] €/MWh '
+                        f'(:red[+{variacion_pct:.2f}%])'
+                    )
+                else:
+                    texto_variacion = ':gray[— 0.00] €/MWh (:gray[0.00%])'
+            st.caption(
+                'Fecha último registro OMIP disponible: '
+                f':blue[{df_futuro_seleccionado.iloc[-1]["Fecha"].strftime("%d.%m.%Y")}]. '
+                f'Último precio: :blue[{ultimo_precio:.2f}] €/MWh. '
+                f'{texto_variacion}'
+            )
+            usar_escala_completa = st.checkbox(
+                'Usar escala Y completa',
+                value=False,
+                key='coberturas_escala_y_completa',
+            )
+            if usar_escala_completa:
+                graf_futuros.update_yaxes(rangemode='tozero')
+            st.plotly_chart(
+                graf_futuros,
+                use_container_width=True,
+                key='grafico_futuros_coberturas',
+            )
+
+    with tab_operar:
+        st.info(
+            'Aquí puedes gestionar tu cartera por mes de entrega. Pulsa '
+            '**Gestionar** para decidir si realizas un cierre o si te mantienes '
+            'abierto en la posición restante.',
+            icon='ℹ️',
+        )
+        if st.session_state.nombre == 'Invitad@':
+            st.warning(
+                'Regístrate para poder realizar cierres o confirmar que te mantienes abierto.',
+                icon='⚠️',
+            )
+
+        cargar_historicos_meff()
+        df_futuros_2027, indice_entregas, entregas, _ = obtener_meff_mensual()
+        entregas_2027 = [entrega for entrega in entregas if entrega.endswith('-27')]
+
+        if not entregas_2027:
+            st.warning('No hay futuros mensuales de 2027 disponibles todavía.')
+        else:
+            cierres_validos = True
+            df_cierres_usuario = pd.DataFrame()
+            if st.session_state.nombre != 'Invitad@':
+                cargar_cierres()
+                columnas_cierres = [
+                    'fecha_operacion', 'nombre', 'entrega', 'porcentaje_cubierto',
+                    'precio_cierre', 'fecha_cotizacion',
+                ]
+                columnas_faltantes = [
+                    columna for columna in columnas_cierres
+                    if columna not in st.session_state.df_cierres.columns
+                ]
+                if columnas_faltantes:
+                    cierres_validos = False
+                    st.error(
+                        'La hoja de cierres no tiene las columnas esperadas: '
+                        f'{", ".join(columnas_faltantes)}.'
+                    )
+                else:
+                    df_cierres_usuario = st.session_state.df_cierres[
+                        st.session_state.df_cierres['nombre'] == st.session_state.nombre
+                    ].copy()
+
+            if cierres_validos:
+                filas_cartera = []
+                for entrega in entregas_2027:
+                    mes_entrega = indice_entregas[entrega]
+                    precios = df_futuros_2027.loc[
+                        (df_futuros_2027['Mes_Entrega'] == mes_entrega)
+                        & (df_futuros_2027['Mes_Fecha'] <= mes_entrega),
+                        'Precio',
+                    ].tolist()
+                    if st.session_state.nombre == 'Invitad@':
+                        porcentaje_cerrado = 0
+                        gestionado = '🔴 NO'
+                    else:
+                        porcentaje_cerrado = pd.to_numeric(
+                            df_cierres_usuario.loc[
+                                df_cierres_usuario['entrega'] == entrega,
+                                'porcentaje_cubierto',
+                            ],
+                            errors='coerce',
+                        ).fillna(0).sum()
+                        porcentaje_abierto = max(0, 100 - porcentaje_cerrado)
+                        gestionado = (
+                            '🟢 SI'
+                            if not df_cierres_usuario.loc[
+                                df_cierres_usuario['entrega'] == entrega
+                            ].empty
+                            else '🔴 NO'
+                        )
+                    filas_cartera.append({
+                        'entrega': entrega,
+                        'evolucion_omip': precios,
+                        'cobertura': crear_aro_cobertura(porcentaje_cerrado),
+                        'gestionado': gestionado,
+                        'gestionar': 'Gestionar',
+                    })
+
+                st.session_state.cartera_operar = pd.DataFrame(filas_cartera)
+                st.dataframe(
+                    st.session_state.cartera_operar,
+                    hide_index=True,
+                    use_container_width=True,
+                    column_config={
+                        'entrega': st.column_config.TextColumn(
+                            'Mes de entrega', width='small'
+                        ),
+                        'evolucion_omip': st.column_config.LineChartColumn(
+                            'Evolución OMIP'
+                        ),
+                        'cobertura': st.column_config.ImageColumn(
+                            'Cobertura', width='small'
+                        ),
+                        'gestionado': st.column_config.TextColumn(
+                            'Gestionado', width='small'
+                        ),
+                        'gestionar': st.column_config.ButtonColumn(
+                            'Acción',
+                            type='primary',
+                            on_click=seleccionar_producto_operar,
+                            key='gestionar_producto_operar',
+                        ),
+                    },
+                    row_height=62,
+                )
+
+                entrega_seleccionada = st.session_state.get(
+                    'producto_operar_seleccionado'
+                )
+                if entrega_seleccionada in indice_entregas:
+                    gestionar_producto_operar(
+                        entrega_seleccionada,
+                        indice_entregas[entrega_seleccionada],
+                        df_futuros_2027,
+                    )
+
+
+    with tab_cierres:
+        if st.session_state.nombre == 'Invitad@':
+            st.info('Regístrate para consultar tus cierres.', icon='ℹ️')
+        else:
+            cargar_historicos_meff()
+            _, _, entregas, _ = obtener_meff_mensual()
+            entregas_2027 = [entrega for entrega in entregas if entrega.endswith('-27')]
+            cargar_cierres()
+
+            columnas_cierres = [
+                'fecha_operacion', 'nombre', 'entrega', 'porcentaje_cubierto',
+                'precio_cierre', 'fecha_cotizacion',
+            ]
+            columnas_faltantes = [
+                columna for columna in columnas_cierres
+                if columna not in st.session_state.df_cierres.columns
+            ]
+
+            if columnas_faltantes:
+                st.error(
+                    'La hoja de cierres no tiene las columnas esperadas: '
+                    f'{", ".join(columnas_faltantes)}.'
+                )
+            elif not entregas_2027:
+                st.info('Todavía no hay meses de entrega disponibles para 2027.')
+            else:
+                df_cierres_2027_usuario = st.session_state.df_cierres[
+                    (st.session_state.df_cierres['nombre'] == st.session_state.nombre)
+                    & (st.session_state.df_cierres['entrega'].isin(entregas_2027))
+                ].copy()
+                porcentajes_cubiertos = (
+                    pd.to_numeric(
+                        df_cierres_2027_usuario['porcentaje_cubierto'],
+                        errors='coerce',
+                    ).groupby(df_cierres_2027_usuario['entrega']).sum()
+                    .reindex(entregas_2027, fill_value=0).clip(upper=100)
+                )
+                grafico_cobertura = go.Figure()
+                grafico_cobertura.add_trace(go.Bar(
+                    name='Cubierta',
+                    y=entregas_2027,
+                    x=porcentajes_cubiertos,
+                    orientation='h',
+                    marker_color='#f28e2b',
+                    hovertemplate='%{y}: %{x:.0f}% cubierta<extra></extra>',
+                ))
+                grafico_cobertura.add_trace(go.Bar(
+                    name='Abierta',
+                    y=entregas_2027,
+                    x=100 - porcentajes_cubiertos,
+                    orientation='h',
+                    marker_color='#64748b',
+                    hovertemplate='%{y}: %{x:.0f}% abierta<extra></extra>',
+                ))
+                grafico_cobertura.update_layout(
+                    barmode='stack',
+                    height=300,
+                    legend=dict(
+                        orientation='h', yanchor='bottom', y=1.02,
+                        xanchor='center', x=0.5, title_text=''
+                    ),
+                    margin=dict(t=40, b=20, l=0, r=0),
+                    xaxis=dict(range=[0, 100], ticksuffix='%'),
+                )
+                grafico_cobertura.update_yaxes(autorange='reversed')
+                st.plotly_chart(
+                    grafico_cobertura,
+                    use_container_width=True,
+                    key='grafico_cobertura_mensual',
+                )
+
+                entrega_historial = st.selectbox(
+                    'Selecciona el mes de entrega',
+                    options=['TODOS', *entregas_2027],
+                    key='cierres_historial_entrega_seleccionada',
+                )
+                df_cierres_usuario = st.session_state.df_cierres[
+                    st.session_state.df_cierres['nombre'] == st.session_state.nombre
+                ].copy()
+                if entrega_historial != 'TODOS':
+                    df_cierres_usuario = df_cierres_usuario[
+                        df_cierres_usuario['entrega'] == entrega_historial
+                    ].copy()
+
+                if df_cierres_usuario.empty:
+                    st.info('Todavía no has registrado cierres para este mes.')
+                else:
+                    st.dataframe(
+                        df_cierres_usuario[
+                                ['fecha_operacion', 'entrega', 'porcentaje_cubierto',
+                             'precio_cierre', 'fecha_cotizacion']
+                        ],
+                        hide_index=True,
+                        use_container_width=True,
+                        column_config={
+                                'fecha_operacion': st.column_config.TextColumn(
+                                    'Fecha de operación'
+                                ),
+                                'entrega': st.column_config.TextColumn(
+                                    'Mes de entrega'
+                                ),
+                            'porcentaje_cubierto': st.column_config.NumberColumn(
+                                'Cerrado', format='%d%%'
+                            ),
+                            'precio_cierre': st.column_config.NumberColumn(
+                                'Precio de cierre', format='%.2f €/MWh'
+                            ),
+                                'fecha_cotizacion': st.column_config.TextColumn(
+                                    'Fecha de cotización'
+                                ),
+                        },
+                    )
+
+    if st.button('Salir'):
+        st.session_state.nombre = None
+        st.switch_page('spo.py')
+    st.stop()
     
 
 def cargar_apuestas():
@@ -27,15 +652,13 @@ def cargar_apuestas():
     st.session_state.worksheet_apuestas, st.session_state.df_apuestas = acceder_google_sheets(spreadsheet_id_apuestas)
     return
 
+
 if 'worksheet_apuestas' not in st.session_state or 'df_apuestas' not in st.session_state:
     cargar_apuestas()
 
 # Obtenemos los históricos de MEFF
 if 'worksheet_meff' not in st.session_state or 'df_historicos_FTB' not in st.session_state:
-    spreadsheet_id_meff = st.secrets['ID_DRIVE_MEFF']
-    st.session_state.worksheet_meff, st.session_state.df_historicos_FTB = acceder_google_sheets(spreadsheet_id_meff)
-    st.session_state.df_historicos_FTB['Fecha'] = pd.to_datetime(st.session_state.df_historicos_FTB['Fecha'], format = '%Y-%m-%d')
-    st.session_state.ultimo_registro_meff = st.session_state.df_historicos_FTB['Fecha'].max().date()
+    cargar_historicos_meff()
 
 
 
@@ -126,14 +749,10 @@ if st.session_state.animar:
 #if 'meff' not in st.session_state:
 #    st.session_state.meff=False
 
-if "nombre" not in st.session_state:
-    st.switch_page("spo.py")
-    #st.stop()
-else:
-    try:
-        df_ranking, df_ranking_styled, virtual_mvp, df_ranking_powerrange, df_omie_total_mes, media_omie = resultados(df_omie_mes_apuesta)
-    except Exception as e:
-        st.error('Error por inactividad. Logeate de nuevo')
+try:
+    df_ranking, df_ranking_styled, virtual_mvp, df_ranking_powerrange, df_omie_total_mes, media_omie = resultados(df_omie_mes_apuesta)
+except Exception as e:
+    st.error('Error por inactividad. Logeate de nuevo')
 
 num_participantes = len(df_ranking)
 #media_omie=round(df_omie_total_mes['omie'].mean(),2)
@@ -146,7 +765,6 @@ df_virtual, df_bloque_1, df_bloque_2, df_bloque_3, dias_mes = virtual(df_omie_to
 
 
 # LAYOUT DE LA PÁGINA-----------------------------------------------------------------------------------------------------------------------
-st.title(f'Hola, :blue[{st.session_state.nombre}]!')
 if 'error_message' in st.session_state:
     st.error(st.session_state.error_message)
     del st.session_state.error_message  # Limpiar mensaje

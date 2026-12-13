@@ -5,13 +5,28 @@ import pandas as pd
 from utils.auth import autenticar_google_sheets
 import base64
 
-
 #configuramos la web y cabecera
 st.set_page_config(
     page_title="SuperPowerOMIE",
     page_icon="⚡",
     layout='centered',
     #initial_sidebar_state='collapsed'
+)
+
+st.markdown(
+    """
+    <style>
+    div.stButton > button[kind="primary"] {
+        background-color: #0b94b5;
+        border-color: #0b94b5;
+    }
+    div.stButton > button[kind="primary"]:hover {
+        background-color: #08748c;
+        border-color: #08748c;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
 )
 
 #autenticamos en google sheets
@@ -24,9 +39,9 @@ if 'client' not in st.session_state:
     #st.session_state.nombre='Invitad@'
 st.session_state.get('nombre', None)
 
-st.title(':orange[e]PowerAPP© ⚡️:rainbow[SUPERPOWER]⚡️')
-st.subheader('El gran juego de las predicciones OMIE.')
-st.caption("Copyright by Jose Vidal 2024-2025:ok_hand:")
+st.title(':orange[e]PowerAPP© ⚡️:rainbow[COBERPOWER]⚡️')
+st.subheader('El gran juego de las coberturas.')
+st.caption("Copyright by Jose Vidal 2024-2027:ok_hand:")
 
 with open("images/banner.png", "rb") as f:
     data = f.read()
@@ -58,8 +73,8 @@ st.write("Visita mi :orange[e]PowerApp [TOTALPOWER](%s) con un montón de utilid
 #st.write("Visita mi perfil de [Linkedin](%s) y disfruta del mejor contenido energético." % url_linkedin)
 st.markdown("Visita mi perfil de [LinkedIn](https://www.linkedin.com/in/josefvidalsierra/) y disfruta del mejor contenido.")
 
-st.info('Bienvenido a la :orange[e]PowerApp **:rainbow[SuperpowerOMIE]**, donde podrás poner a prueba tus habilidades como gurú de la energía.', icon="ℹ️")
-st.warning('Atención: Todo el mundo debe registrarse (primera opción), aunque hayas participado en la SUPERPORRAOMIE2024!!',icon="⚠️")
+st.info('Bienvenido a la :orange[e]PowerApp **:rainbow[Coberpower]**, donde podrás gestionar tus coberturas OMIP y poner a prueba tu estrategia energética.', icon="ℹ️")
+# st.warning('Atención: Todo el mundo debe registrarse (primera opción), aunque hayas participado en cualquier Superpower anterior.',icon="⚠️")
 alta_usuario=st.button('Soy nuevo y me quiero registrar',type='primary', use_container_width=True) #, disabled=True)
 usuario_registrado=st.button('Ya estoy registrado y quiero entrar', type='primary',use_container_width=True) #, disabled=True)     
 usuario_demo=st.button('Entrar como invitado en modo demo', type='primary',use_container_width=True)     

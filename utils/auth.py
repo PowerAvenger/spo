@@ -2,6 +2,7 @@ import gspread
 from google.oauth2.service_account import Credentials
 import pandas as pd
 import streamlit as st
+from datetime import datetime
 
 
 #ESTE CÓDIGO ES PARA PERMITIR EL ACCESO A LOS GOOGLE SHEETS DEL DRIVE
@@ -52,6 +53,38 @@ def acceder_google_sheets_parcial(spreadsheet_id):
     df_filtrado = df[df['datetime'].dt.year >= 2024]
     
     return worksheet, df_filtrado
+
+
+def obtener_primer_mes_elegible(fecha=None):
+    fecha = fecha or datetime.now()
+    mes = fecha.month + 1
+    año = fecha.year
+    if mes == 13:
+        mes = 1
+        año += 1
+    meses = ('ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic')
+    return f'{meses[mes - 1]}-{año % 100:02d}'
+
+
+def inscribir_en_coberpower(nombre):
+    """Añade al usuario al registro de Coberpower si aún no participa."""
+    spreadsheet_id = st.secrets['ID_DRIVE_USERS_COBERPOWER']
+    worksheet = st.session_state.client.open_by_key(spreadsheet_id).sheet1
+    registros = worksheet.get_all_records()
+    df_participantes = pd.DataFrame(registros)
+
+    if not df_participantes.empty and nombre in df_participantes['nombre'].values:
+        return False, None
+
+    ahora = datetime.now()
+    primer_mes_elegible = obtener_primer_mes_elegible(ahora)
+    worksheet.append_row([
+        ahora.strftime('%Y-%m-%d %H:%M:%S'),
+        nombre,
+        primer_mes_elegible,
+        'ACTIVO',
+    ])
+    return True, primer_mes_elegible
 
 if 'client' not in st.session_state:
     #client=
