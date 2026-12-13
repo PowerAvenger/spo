@@ -2,7 +2,7 @@ import streamlit as st
 import pandas as pd
 import time
 from utils.auth import acceder_google_sheets, autenticar_google_sheets
-from streamlit_cookies_manager import EncryptedCookieManager
+from utils.cookies import EncryptedCookieManager
 
 
 spreadsheet_id_users = st.secrets['ID_DRIVE_USERS']
