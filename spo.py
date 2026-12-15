@@ -80,9 +80,9 @@ st.markdown("Visita mi perfil de [LinkedIn](https://www.linkedin.com/in/josefvid
 
 st.info('Bienvenido a la :orange[e]PowerApp **:rainbow[Coberpower]**, donde podrás gestionar tus coberturas OMIP y poner a prueba tu estrategia energética.', icon="ℹ️")
 # st.warning('Atención: Todo el mundo debe registrarse (primera opción), aunque hayas participado en cualquier Superpower anterior.',icon="⚠️")
-alta_usuario=st.button('Soy nuevo y me quiero registrar',type='primary', use_container_width=True) #, disabled=True)
-usuario_registrado=st.button('Ya estoy registrado y quiero entrar', type='primary',use_container_width=True) #, disabled=True)     
-usuario_demo=st.button('Entrar como invitado en modo demo', type='primary',use_container_width=True)     
+alta_usuario=st.button('Soy nuevo y me quiero registrar',type='primary', width='stretch') #, disabled=True)
+usuario_registrado=st.button('Ya estoy registrado y quiero entrar', type='primary',width='stretch') #, disabled=True)     
+usuario_demo=st.button('Entrar como invitado en modo demo', type='primary',width='stretch')     
 
 
 if alta_usuario:

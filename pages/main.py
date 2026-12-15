@@ -32,6 +32,11 @@ def cargar_cierres():
         value_render_option='UNFORMATTED_VALUE'
     )
     st.session_state.df_cierres = pd.DataFrame(datos_cierres)
+    if 'precio_cierre' in st.session_state.df_cierres.columns:
+        st.session_state.df_cierres['precio_cierre'] = pd.to_numeric(
+            st.session_state.df_cierres['precio_cierre'].replace('', pd.NA),
+            errors='coerce',
+        )
     if not st.session_state.get('formato_precios_cierres_aplicado', False):
         st.session_state.worksheet_cierres.format(
             'E2:E', {'numberFormat': {'type': 'NUMBER', 'pattern': '0.00'}}
@@ -74,11 +79,15 @@ def limpiar_producto_operar():
 
 
 @st.dialog(
-    'Gestionar producto',
+    '\u200b',
     width='large',
     on_dismiss=limpiar_producto_operar,
 )
 def gestionar_producto_operar(entrega, mes_entrega, df_futuros):
+    st.markdown(
+        f'## Gestionar producto <span style="color:#ff9f1c">{entrega.upper()}</span>',
+        unsafe_allow_html=True,
+    )
     df_omie_vacio = pd.DataFrame(columns=['mes_apuesta', 'omie'])
     graf_cierres, _, _, _, df_futuro_cierre = obtener_datos_mes_entrega(
         df_futuros,
@@ -102,10 +111,13 @@ def gestionar_producto_operar(entrega, mes_entrega, df_futuros):
 
     ultimo_precio = df_futuro_cierre.iloc[-1]['Precio']
     fecha_cotizacion = df_futuro_cierre.iloc[-1]['Fecha']
-    st.caption(
-        'Fecha último registro OMIP disponible: '
-        f':blue[{fecha_cotizacion.strftime("%d.%m.%Y")}]. '
-        f'Último precio: :blue[{ultimo_precio:.2f}] €/MWh.'
+    st.markdown(
+        f'<div style="font-size:18px; color:#b8c5d6">'
+        f'Fecha último registro OMIP disponible: '
+        f'<strong style="color:#ff9f1c">{fecha_cotizacion.strftime("%d.%m.%Y")}</strong>. '
+        f'Último precio: <strong style="color:#38bdf8">{ultimo_precio:.2f}</strong> €/MWh.'
+        f'</div>',
+        unsafe_allow_html=True,
     )
     usar_escala_completa = st.checkbox(
         'Usar escala Y completa',
@@ -116,13 +128,13 @@ def gestionar_producto_operar(entrega, mes_entrega, df_futuros):
         graf_cierres.update_yaxes(rangemode='tozero')
     st.plotly_chart(
         graf_cierres,
-        use_container_width=True,
+        width='stretch',
         key=f'grafico_detalle_operar_{entrega}',
     )
 
     if st.session_state.nombre == 'Invitad@':
         st.info('Regístrate para poder registrar cierres.', icon='ℹ️')
-        if st.button('Cerrar', use_container_width=True):
+        if st.button('Cerrar', width='stretch'):
             st.session_state.pop('producto_operar_seleccionado', None)
             st.rerun()
         return
@@ -150,11 +162,11 @@ def gestionar_producto_operar(entrega, mes_entrega, df_futuros):
             f'a {cierre_pendiente["precio"]:.2f} €/MWh.'
         )
         col_cancelar, col_confirmar = st.columns(2)
-        if col_cancelar.button('Cancelar', use_container_width=True):
+        if col_cancelar.button('Cancelar', width='stretch'):
             st.session_state.pop(clave_pendiente, None)
             st.rerun()
         if col_confirmar.button(
-            'Confirmar cierre', type='primary', use_container_width=True
+            'Confirmar cierre', type='primary', width='stretch'
         ):
             st.session_state.worksheet_cierres.append_row([
                 datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
@@ -178,7 +190,7 @@ def gestionar_producto_operar(entrega, mes_entrega, df_futuros):
         if st.button(
             f'Registrar cierre del {porcentaje_cierre}%',
             type='primary',
-            use_container_width=True,
+            width='stretch',
         ):
             st.session_state[clave_pendiente] = {
                 'porcentaje': porcentaje_cierre,
@@ -195,7 +207,7 @@ def gestionar_producto_operar(entrega, mes_entrega, df_futuros):
             if porcentaje_disponible == 100
             else f'Me mantengo abierto en el {porcentaje_disponible:.0f}% restante'
         )
-        if st.button(texto_abierto, use_container_width=True):
+        if st.button(texto_abierto, width='stretch'):
             st.session_state.worksheet_cierres.append_row([
                 datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
                 st.session_state.nombre,
@@ -208,7 +220,7 @@ def gestionar_producto_operar(entrega, mes_entrega, df_futuros):
             cargar_cierres()
             st.rerun()
 
-    if st.button('Cerrar', use_container_width=True):
+    if st.button('Cerrar', width='stretch'):
         st.session_state.pop(clave_pendiente, None)
         st.session_state.pop('producto_operar_seleccionado', None)
         st.rerun()
@@ -409,7 +421,7 @@ if modo_juego == 'Coberturas':
                 graf_futuros.update_yaxes(rangemode='tozero')
             st.plotly_chart(
                 graf_futuros,
-                use_container_width=True,
+                width='stretch',
                 key='grafico_futuros_coberturas',
             )
 
@@ -506,7 +518,7 @@ if modo_juego == 'Coberturas':
                 st.dataframe(
                     st.session_state.cartera_operar,
                     hide_index=True,
-                    use_container_width=True,
+                    width='stretch',
                     height=410,
                     column_config={
                         'entrega': st.column_config.TextColumn(
@@ -614,7 +626,7 @@ if modo_juego == 'Coberturas':
                 grafico_cobertura.update_yaxes(autorange='reversed')
                 st.plotly_chart(
                     grafico_cobertura,
-                    use_container_width=True,
+                    width='stretch',
                     key='grafico_cobertura_mensual',
                 )
 
@@ -640,7 +652,7 @@ if modo_juego == 'Coberturas':
                              'precio_cierre', 'fecha_cotizacion']
                         ],
                         hide_index=True,
-                        use_container_width=True,
+                        width='stretch',
                         column_config={
                                 'fecha_operacion': st.column_config.TextColumn(
                                     'Fecha de operación'
@@ -831,7 +843,7 @@ with tab1:
         """,
         unsafe_allow_html=True
     )
-    st.dataframe(df_ranking_styled, hide_index=True, use_container_width=True)
+    st.dataframe(df_ranking_styled, hide_index=True, width='stretch')
 
     # Gráfico OMIE Evol--------------------------------------------
     st.subheader(f'OMIE Evolution de la minipower :orange[{st.session_state.mes_miniporra_select}]',divider='rainbow')
@@ -844,7 +856,7 @@ with tab1:
     #altura_1 = 425 if dias_mes == 31 else None
     altura_1 = 425 if dias_mes == 31 else 400
     with c1:
-        st.dataframe(df_bloque_1, hide_index=True, use_container_width=True, height = altura_1,
+        st.dataframe(df_bloque_1, hide_index=True, width='stretch', height = altura_1,
         #st.dataframe(df_bloque_1, hide_index=True, width='stretch', height = altura_1,
                     column_config={
                         'dia':st.column_config.Column(width=None),
@@ -852,14 +864,14 @@ with tab1:
                     })
     with st.container():
         with c2:
-            st.dataframe(df_bloque_2, hide_index=True,use_container_width=True,
+            st.dataframe(df_bloque_2, hide_index=True,width='stretch',
                         column_config={
                             'dia':st.column_config.Column(width=None),
                             'virtual_MVP':st.column_config.Column(width='medium'), 
                         })
     with st.container():
         with c3:
-            st.dataframe(df_bloque_3, hide_index=True,use_container_width=True,
+            st.dataframe(df_bloque_3, hide_index=True,width='stretch',
                         column_config={
                             'dia':st.column_config.Column(width=None),
                             'virtual_MVP':st.column_config.Column(width='medium'), 
@@ -909,7 +921,7 @@ with tab2:
 
 
 
-    st.dataframe(df_powerrange_styled, hide_index=True,use_container_width=True,
+    st.dataframe(df_powerrange_styled, hide_index=True,width='stretch',
                 column_order=('posicion','nombre','apuesta','lim_inf','lim_sup','omie_inf','omie_sup')
                 )
 
@@ -1017,7 +1029,7 @@ with tab2:
             legend=dict(orientation='h', yanchor='bottom', y=1.12, xanchor='left', x=0),
             margin=dict(t=90, b=40),
         )
-        st.plotly_chart(figura_distribucion, use_container_width=True, key='distribucion_powerrange')
+        st.plotly_chart(figura_distribucion, width='stretch', key='distribucion_powerrange')
 
 
 
@@ -1058,7 +1070,7 @@ with tab3:
     graf_clasificacion = grafico_clasificacion(df_porra_desvios_porc)
 
     st.metric('Num. StarPowers', num_starpowers)
-    st.plotly_chart(graf_clasificacion, use_container_width=True)
+    st.plotly_chart(graf_clasificacion, width='stretch')
 
     st.subheader("Y tú, ¿bates a OMIP?",divider='rainbow')
     st.info(f'**:orange[Superpower]**: Selecciona tu **:orange[nombre]** y sabrás si bates a OMIP en la lucha por el **:orange[MVPStarPower20{sufijo_año_spo}]**. Recuerda que se han eliminado tus dos peores resultados si procede. Con OMIP se ha hecho exactamente lo mismo. La lista está ordenada alfabéticamente.',icon="ℹ️")
@@ -1147,17 +1159,17 @@ with tab4:
     df_podios_26 = df_podios_26.style.map(resaltar_nombre, subset=[f"{iconos[1]} 1°", f"{iconos[2]} 2°", f"{iconos[3]} 3°"])
 
     st.subheader('Podios de la SUPER POWER OMIE 2026')
-    st.dataframe(df_podios_26, use_container_width=True, hide_index=True, height=470)
+    st.dataframe(df_podios_26, width='stretch', hide_index=True, height=470)
     st.subheader('Podios de la SUPER POWER OMIE 2025')
-    st.dataframe(df_podios_25, use_container_width=True, hide_index=True, height=470)
+    st.dataframe(df_podios_25, width='stretch', hide_index=True, height=470)
     st.subheader('Podios de la SUPER POWER OMIE 2024')
-    st.dataframe(df_podios_24, use_container_width=True, hide_index=True, height=470)
+    st.dataframe(df_podios_24, width='stretch', hide_index=True, height=470)
 
     if st.session_state.nombre != 'Invitad@':
         st.subheader('Tus posiciones de cada MINI POWER OMIE')
         st.info('En este apartado encontrarás tus resultados en cada **:orange[MinipowerOMIE]**',icon="ℹ️")
-        #st.dataframe(df_ranking_mensual, hide_index=True, use_container_width=True, height=520)
-        st.data_editor(df_ranking_mensual, hide_index=True, use_container_width=True, height=525,
+        #st.dataframe(df_ranking_mensual, hide_index=True, width='stretch', height=520)
+        st.data_editor(df_ranking_mensual, hide_index=True, width='stretch', height=525,
                        column_config={
                            'apuesta' : st.column_config.NumberColumn(format = '%.2f'),
                            'omie' : st.column_config.NumberColumn(format = '%.2f'),
@@ -1225,7 +1237,7 @@ with tab5:
     # Segunda fila de indicadores
     col111,col112,col113=st.columns(3)
     #with col111:
-        #actualizar_meff = st.button('Actualizar MEFF', use_container_width=True)
+        #actualizar_meff = st.button('Actualizar MEFF', width='stretch')
         #if actualizar_meff:
         #    st.session_state.meff=True
             #obtener_FTB.clear()
@@ -1285,7 +1297,7 @@ with tab6:
             # comprobamos primero si ya ha apostado para el mes_apuesta
             if mes_apuesta in df_apuestas_user['mes_apuesta'].values:
                 infoper_apuesta.warning(f'Ya tienes la predicción realizada para {mes_apuesta}. Puedes modificarla hasta el cierre de las mismas.')
-                infoper1_apuesta.dataframe(df_apuesta_user, hide_index=True, use_container_width=True,
+                infoper1_apuesta.dataframe(df_apuesta_user, hide_index=True, width='stretch',
                                 column_config={
                                     'apuesta': st.column_config.NumberColumn(format = '%.2f')
                                     }
@@ -1304,7 +1316,7 @@ with tab6:
                 
                 
 
-                boton_apostar=st.form_submit_button('Registrar o actualizar predicción', use_container_width=True, type='primary')
+                boton_apostar=st.form_submit_button('Registrar o actualizar predicción', width='stretch', type='primary')
                 if boton_apostar:
                         #df_apuestas, df_apuestas_select=obtener_apuestas()
                         if apuesta in df_mes_apuesta['apuesta'].values:
@@ -1334,13 +1346,13 @@ with tab6:
                             df_apuesta_user, df_apuestas_user, df_mes_apuesta = obtener_apuestas_mes(mes_apuesta)
                             #df_apuestas_user=df_apuestas[df_apuestas['nombre']==st.session_state.nombre].iloc[::-1]
                             infoper_apuesta.warning(f'Ya tienes la predicción realizada para {mes_apuesta}. Puedes modificarla hasta el cierre de las mismas.')
-                            infoper1_apuesta.dataframe(df_apuesta_user, hide_index=True, use_container_width=True,
+                            infoper1_apuesta.dataframe(df_apuesta_user, hide_index=True, width='stretch',
                                 column_config={
                                     'apuesta': st.column_config.NumberColumn(format = '%.2f')
                                     }
                                 )
                             verif_apuesta.success('Predicción verificada!')
-                            #st.dataframe(df_apuestas_user, hide_index=True, use_container_width=True,
+                            #st.dataframe(df_apuestas_user, hide_index=True, width='stretch',
                             #    column_config={
                             #        'apuesta': st.column_config.NumberColumn(format = '%.2f')
                             #        }
