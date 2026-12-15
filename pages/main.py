@@ -7,7 +7,8 @@ from apuestas import (
     omie_diario, obtener_omie_diario, 
     filtrar_mes_apuesta, resultados, omie_mes_apuesta, virtual, resultados_mensuales, obtener_clasificacion_porc, 
     grafico_clasificacion, obtener_comparativa, grafico_comparativo, obtener_omie_omip, grafico_omie_omip, obtener_apuestas,
-    obtener_meff_mensual, obtener_datos_mes_entrega, obtener_datos_mes_anterior)
+    obtener_omip_mensual, obtener_datos_mes_entrega, obtener_datos_mes_anterior,
+    cargar_historicos_omip)
 import time
 from datetime import datetime
 #from utils.auth import acceder_google_sheets, autenticar_google_sheets
@@ -20,27 +21,6 @@ if "cache_cleared" not in st.session_state:
 
 if 'client' not in st.session_state: 
     st.session_state.client = autenticar_google_sheets()
-
-
-def cargar_historicos_meff():
-    """Carga MEFF una sola vez, preservando los valores numéricos originales."""
-    if 'worksheet_meff' not in st.session_state or 'df_historicos_FTB' not in st.session_state:
-        spreadsheet_id_meff = st.secrets['ID_DRIVE_MEFF']
-        st.session_state.worksheet_meff = (
-            st.session_state.client.open_by_key(spreadsheet_id_meff).sheet1
-        )
-        datos_meff = st.session_state.worksheet_meff.get_all_records(
-            value_render_option='UNFORMATTED_VALUE'
-        )
-        st.session_state.df_historicos_FTB = pd.DataFrame(datos_meff)
-        st.session_state.df_historicos_FTB['Fecha'] = pd.to_datetime(
-            st.session_state.df_historicos_FTB['Fecha'],
-            format='%Y-%m-%d',
-            errors='coerce',
-        )
-        st.session_state.ultimo_registro_meff = (
-            st.session_state.df_historicos_FTB['Fecha'].max().date()
-        )
 
 
 def cargar_cierres():
@@ -333,14 +313,13 @@ if modo_juego == 'Coberturas':
     )
 
     with tab_futuros:
-        st.subheader('Futuros OMIP 2027', divider='rainbow')
         st.info(
             'Consulta la evolución de los productos mensuales disponibles para 2027.',
             icon='ℹ️',
         )
+        resumen_futuros = st.container()
 
-        cargar_historicos_meff()
-        df_futuros_2027, indice_entregas, entregas, _ = obtener_meff_mensual()
+        df_futuros_2027, indice_entregas, entregas, _ = obtener_omip_mensual()
         entregas_2027 = [entrega for entrega in entregas if entrega.endswith('-27')]
 
         if not entregas_2027:
@@ -372,31 +351,55 @@ if modo_juego == 'Coberturas':
             )
             graf_futuros.update_xaxes(tickfont=dict(size=14), title_font=dict(size=16))
             graf_futuros.update_yaxes(tickfont=dict(size=14), title_font=dict(size=16))
-            ultimo_precio = df_futuro_seleccionado.iloc[-1]['Precio']
-            if len(df_futuro_seleccionado) < 2:
-                texto_variacion = ':gray[Sin sesión anterior disponible.]'
-            else:
-                precio_anterior = df_futuro_seleccionado.iloc[-2]['Precio']
-                variacion = ultimo_precio - precio_anterior
-                variacion_pct = variacion * 100 / precio_anterior
-                if variacion < 0:
-                    texto_variacion = (
-                        f':green[▼ {variacion:.2f}] €/MWh '
-                        f'(:green[{variacion_pct:.2f}%])'
-                    )
-                elif variacion > 0:
-                    texto_variacion = (
-                        f':red[▲ +{variacion:.2f}] €/MWh '
-                        f'(:red[+{variacion_pct:.2f}%])'
+            fecha_ultimo_omip = df_futuros_2027['Fecha'].max().strftime('%d.%m.%Y')
+            resumen_futuros.markdown(
+                f'<div style="font-size:16px; color:#b8c5d6">'
+                f'Fecha último registro OMIP disponible: '
+                f'<strong style="font-size:18px; color:#ff9f1c">{fecha_ultimo_omip}</strong>.'
+                f'</div>',
+                unsafe_allow_html=True,
+            )
+            for entrega_resumen in entregas_2027[:6]:
+                historial_entrega = (
+                    df_futuros_2027.loc[
+                        df_futuros_2027['Entrega'].eq(entrega_resumen),
+                        ['Fecha', 'Precio'],
+                    ]
+                    .sort_values('Fecha')
+                    .tail(2)
+                )
+                ultimo_precio_resumen = historial_entrega.iloc[-1]['Precio']
+                if len(historial_entrega) < 2 or historial_entrega.iloc[-2]['Precio'] == 0:
+                    variacion_html = (
+                        '<span style="color:#ffd740"><strong>— Sin sesión anterior</strong></span>'
                     )
                 else:
-                    texto_variacion = ':gray[— 0.00] €/MWh (:gray[0.00%])'
-            st.caption(
-                'Fecha último registro OMIP disponible: '
-                f':blue[{df_futuro_seleccionado.iloc[-1]["Fecha"].strftime("%d.%m.%Y")}]. '
-                f'Último precio: :blue[{ultimo_precio:.2f}] €/MWh. '
-                f'{texto_variacion}'
-            )
+                    precio_anterior_resumen = historial_entrega.iloc[-2]['Precio']
+                    variacion = ultimo_precio_resumen - precio_anterior_resumen
+                    variacion_pct = variacion * 100 / precio_anterior_resumen
+                    if variacion < 0:
+                        color_variacion, simbolo = '#00e676', '▼'
+                    elif variacion > 0:
+                        color_variacion, simbolo = '#ff5252', '▲'
+                    else:
+                        color_variacion, simbolo = '#ffd740', '—'
+                    signo = '+' if variacion > 0 else ''
+                    variacion_html = (
+                        f'<span style="color:{color_variacion}"><strong>{simbolo}</strong></span> '
+                        f'<span style="color:{color_variacion}"><strong>'
+                        f'{signo}{variacion:.2f}</strong></span> €/MWh '
+                        f'(<span style="color:{color_variacion}"><strong>'
+                        f'{signo}{variacion_pct:.2f}%</strong></span>)'
+                    )
+                resumen_futuros.markdown(
+                    f'<div style="font-size:18px; line-height:1.55">'
+                    f'<span style="color:#38bdf8"><strong>{entrega_resumen.upper()}</strong></span>'
+                    f' · Último precio: <span style="color:#38bdf8"><strong>'
+                    f'{ultimo_precio_resumen:.2f}</strong></span> €/MWh. '
+                    f'{variacion_html}</div>',
+                    unsafe_allow_html=True,
+                )
+
             usar_escala_completa = st.checkbox(
                 'Usar escala Y completa',
                 value=False,
@@ -417,15 +420,23 @@ if modo_juego == 'Coberturas':
             'abierto en la posición restante.',
             icon='ℹ️',
         )
+        fecha_cotizacion_operar = st.empty()
         if st.session_state.nombre == 'Invitad@':
             st.warning(
                 'Regístrate para poder realizar cierres o confirmar que te mantienes abierto.',
                 icon='⚠️',
             )
 
-        cargar_historicos_meff()
-        df_futuros_2027, indice_entregas, entregas, _ = obtener_meff_mensual()
+        df_futuros_2027, indice_entregas, entregas, _ = obtener_omip_mensual()
         entregas_2027 = [entrega for entrega in entregas if entrega.endswith('-27')]
+        fecha_cotizacion_operar.markdown(
+            f'<div style="font-size:16px; color:#b8c5d6">'
+            f'Fecha última cotización OMIP disponible: '
+            f'<strong style="font-size:18px; color:#ff9f1c">'
+            f'{df_futuros_2027["Fecha"].max().strftime("%d.%m.%Y")}'
+            f'</strong> (valores de CIERRE en €/MWh).</div>',
+            unsafe_allow_html=True,
+        )
 
         if not entregas_2027:
             st.warning('No hay futuros mensuales de 2027 disponibles todavía.')
@@ -484,12 +495,14 @@ if modo_juego == 'Coberturas':
                     filas_cartera.append({
                         'entrega': entrega,
                         'evolucion_omip': precios,
+                        'ultimo_omip': precios[-1] if precios else None,
                         'cobertura': crear_aro_cobertura(porcentaje_cerrado),
                         'gestionado': gestionado,
                         'gestionar': 'Gestionar',
                     })
 
                 st.session_state.cartera_operar = pd.DataFrame(filas_cartera)
+                st.markdown('<div style="height:12px"></div>', unsafe_allow_html=True)
                 st.dataframe(
                     st.session_state.cartera_operar,
                     hide_index=True,
@@ -502,6 +515,11 @@ if modo_juego == 'Coberturas':
                         'evolucion_omip': st.column_config.LineChartColumn(
                             'Evolución OMIP'
                         ),
+                        'ultimo_omip': st.column_config.NumberColumn(
+                            'Valor CIERRE',
+                            format='%.2f',
+                            width='small',
+                        ),
                         'cobertura': st.column_config.ImageColumn(
                             'Cobertura', width='small'
                         ),
@@ -511,6 +529,7 @@ if modo_juego == 'Coberturas':
                         'gestionar': st.column_config.ButtonColumn(
                             'Acción',
                             type='primary',
+                            width='small',
                             on_click=seleccionar_producto_operar,
                             key='gestionar_producto_operar',
                         ),
@@ -533,8 +552,7 @@ if modo_juego == 'Coberturas':
         if st.session_state.nombre == 'Invitad@':
             st.info('Regístrate para consultar tus cierres.', icon='ℹ️')
         else:
-            cargar_historicos_meff()
-            _, _, entregas, _ = obtener_meff_mensual()
+            _, _, entregas, _ = obtener_omip_mensual()
             entregas_2027 = [entrega for entrega in entregas if entrega.endswith('-27')]
             cargar_cierres()
 
@@ -658,8 +676,8 @@ if 'worksheet_apuestas' not in st.session_state or 'df_apuestas' not in st.sessi
     cargar_apuestas()
 
 # Obtenemos los históricos de MEFF
-if 'worksheet_meff' not in st.session_state or 'df_historicos_FTB' not in st.session_state:
-    cargar_historicos_meff()
+if 'df_historicos_omip' not in st.session_state:
+    cargar_historicos_omip()
 
 
 
@@ -694,7 +712,7 @@ def obtener_apuestas_mes(mes_apuesta):
 df_omie_diario, meses_miniporra = obtener_omie_diario()
 meses_miniporra_invertidos = list(reversed(meses_miniporra))
 #print(meses_miniporra_invertidos)
-df_FTB_mensual, di_mesaño, li_entregas_2425, li_mesaño = obtener_meff_mensual()
+df_FTB_mensual, di_mesaño, li_entregas_2425, li_mesaño = obtener_omip_mensual()
 valores_omip_last3 = obtener_datos_mes_anterior(df_FTB_mensual)
 combo_omip = valores_omip_last3.set_index('Entrega')['Precio'].to_dict()
 valores_omip = [combo_omip.get(mes) for mes in meses_miniporra]
@@ -1120,13 +1138,13 @@ with tab4:
         return color
 
     df_podios_24 = df_ranking_mensual_podio[df_ranking_mensual_podio['mes_apuesta'].str.contains('24')]
-    df_podios_24 = df_podios_24.style.applymap(resaltar_nombre, subset=[f"{iconos[1]} 1°", f"{iconos[2]} 2°", f"{iconos[3]} 3°"])
+    df_podios_24 = df_podios_24.style.map(resaltar_nombre, subset=[f"{iconos[1]} 1°", f"{iconos[2]} 2°", f"{iconos[3]} 3°"])
 
     df_podios_25 = df_ranking_mensual_podio[df_ranking_mensual_podio['mes_apuesta'].str.contains('25')]
-    df_podios_25 = df_podios_25.style.applymap(resaltar_nombre, subset=[f"{iconos[1]} 1°", f"{iconos[2]} 2°", f"{iconos[3]} 3°"])
+    df_podios_25 = df_podios_25.style.map(resaltar_nombre, subset=[f"{iconos[1]} 1°", f"{iconos[2]} 2°", f"{iconos[3]} 3°"])
 
     df_podios_26 = df_ranking_mensual_podio[df_ranking_mensual_podio['mes_apuesta'].str.contains('26')]
-    df_podios_26 = df_podios_26.style.applymap(resaltar_nombre, subset=[f"{iconos[1]} 1°", f"{iconos[2]} 2°", f"{iconos[3]} 3°"])
+    df_podios_26 = df_podios_26.style.map(resaltar_nombre, subset=[f"{iconos[1]} 1°", f"{iconos[2]} 2°", f"{iconos[3]} 3°"])
 
     st.subheader('Podios de la SUPER POWER OMIE 2026')
     st.dataframe(df_podios_26, use_container_width=True, hide_index=True, height=470)
@@ -1191,7 +1209,7 @@ with tab5:
         #st.write(df_omie_diario_entrega_rango)
     
     st.subheader(f'OMIP vs OMIE en **:orange[{entrega_seleccion}]**', divider = 'rainbow')
-    st.caption(f'Fecha último registro OMIP disponible: :blue[{st.session_state.ultimo_registro_meff.strftime("%d.%m.%Y")}]')
+    st.caption(f'Fecha último registro OMIP disponible: :blue[{st.session_state.ultimo_registro_omip.strftime("%d.%m.%Y")}]')
     #primera fila de indicadores
     col101,col102,col103=st.columns(3)
     with col101:

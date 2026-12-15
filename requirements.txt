@@ -8,4 +8,4 @@ selenium
 streamlit_cookies_manager
 requests
 altair<5
-streamlit==1.59.0
+streamlit==1.59.1

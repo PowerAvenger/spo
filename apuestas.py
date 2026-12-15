@@ -186,6 +186,62 @@ def obtener_omie_horario_sheets():
     #print(df_omie_diario)
     return df_omie_diario
 
+
+@st.cache_data(ttl=3600)
+def leer_parquet_drive(file_id, _creds_dict):
+    """Descarga un Parquet compartido en Drive sin usar copias locales."""
+    scopes = ['https://www.googleapis.com/auth/drive.readonly']
+    creds = Credentials.from_service_account_info(_creds_dict, scopes=scopes)
+    service = build('drive', 'v3', credentials=creds, cache_discovery=False)
+    request = service.files().get_media(fileId=file_id)
+    buffer = io.BytesIO()
+    downloader = MediaIoBaseDownload(buffer, request)
+    done = False
+    while not done:
+        _, done = downloader.next_chunk()
+    buffer.seek(0)
+    return pd.read_parquet(buffer)
+
+
+def cargar_historicos_omip():
+    """Carga una vez por sesión los futuros mensuales OMIP desde Drive."""
+    if 'df_historicos_omip' in st.session_state:
+        return
+    try:
+        file_id = st.secrets['ID_DRIVE_OMIP']
+        credenciales = st.secrets['GOOGLE_SHEETS_CREDENTIALS']
+    except KeyError as exc:
+        raise RuntimeError(
+            'Falta configurar ID_DRIVE_OMIP en los secretos de SPO.'
+        ) from exc
+    historico = leer_parquet_drive(file_id, credenciales)
+    requeridas = {'trade_date', 'maturity', 'contract_name', 'reference_price_d'}
+    faltantes = requeridas - set(historico.columns)
+    if faltantes:
+        raise ValueError(f'Faltan columnas OMIP: {", ".join(sorted(faltantes))}')
+    mensuales = historico.loc[
+        historico['maturity'].eq('M'),
+        ['trade_date', 'contract_name', 'reference_price_d'],
+    ].copy()
+    entrega = mensuales['contract_name'].astype(str).str.extract(
+        r'^FTB\s+M\s+([A-Za-z]{3})-(\d{2})$', expand=True
+    )
+    meses = {
+        'jan': 'JAN', 'feb': 'FEB', 'mar': 'MAR', 'apr': 'APR',
+        'may': 'MAY', 'jun': 'JUN', 'jul': 'JUL', 'aug': 'AUG',
+        'sep': 'SEP', 'oct': 'OCT', 'nov': 'NOV', 'dec': 'DEC',
+    }
+    mensuales['Entrega'] = entrega[0].str.lower().map(meses) + '-' + entrega[1]
+    mensuales['Cod.'] = 'FTBCM' + entrega[0].str.upper() + entrega[1]
+    mensuales['Fecha'] = pd.to_datetime(mensuales['trade_date'], errors='coerce')
+    mensuales['Precio'] = pd.to_numeric(mensuales['reference_price_d'], errors='coerce')
+    st.session_state.df_historicos_omip = mensuales.dropna(
+        subset=['Entrega', 'Cod.', 'Fecha', 'Precio']
+    ).reset_index(drop=True)
+    st.session_state.ultimo_registro_omip = (
+        st.session_state.df_historicos_omip['Fecha'].max().date()
+    )
+
 @st.cache_data
 def obtener_omie_diario(): 
 
@@ -396,7 +452,19 @@ def resultados_mensuales(
 
     df_payoff_mensual_format = df_payoff_mensual.copy()
     columnas_a_formatear = [col for col in df_payoff_mensual_format.columns if col in horas_meses or col == "payoff_jugador" or col=='Total']
-    df_payoff_mensual_format.loc[:, participacion.columns] = df_payoff_mensual_format.loc[:, participacion.columns].mask(participacion.eq(0), 'NP')
+    # Esta es una tabla de presentaciÃ³n: los meses sin participaciÃ³n se
+    # muestran como ``NP``. Pandas no permite ya introducir texto en una
+    # columna float, asÃ­ que esas columnas se convierten explÃ­citamente a
+    # object sin alterar la tabla numÃ©rica usada para los cÃ¡lculos.
+    columnas_participacion = participacion.columns.tolist()
+    df_payoff_mensual_format = df_payoff_mensual_format.astype(
+        {columna: object for columna in columnas_participacion}
+    )
+    valores_mensuales = df_payoff_mensual_format.loc[:, columnas_participacion]
+    sin_participacion = participacion.loc[:, columnas_participacion].eq(0)
+    df_payoff_mensual_format.loc[:, columnas_participacion] = valores_mensuales.where(
+        ~sin_participacion, "NP"
+    )
 
     def color_texto(val):
         if pd.notna(val) and val != 'NP':
@@ -1208,6 +1276,51 @@ def obtener_meff_mensual():
     ].tolist()
 
     return df_FTB_mensual, di_mesaño, li_entregas_2425, li_mesaño
+
+
+def obtener_omip_mensual():
+    futuros_preparados = st.session_state.get('omip_mensual_preparado')
+    if futuros_preparados is not None:
+        return futuros_preparados
+
+    """Devuelve futuros mensuales desde el histórico maestro OMIP."""
+    df_FTB_mensual = st.session_state.df_historicos_omip.copy()
+    df_FTB_mensual['Entrega'] = [
+        normalizar_entrega_mensual_meff(entrega, codigo)
+        for entrega, codigo in zip(
+            df_FTB_mensual['Entrega'], df_FTB_mensual['Cod.']
+        )
+    ]
+    df_FTB_mensual['Entrega_dt'] = df_FTB_mensual['Entrega'].map(
+        entrega_mensual_a_fecha
+    )
+    df_FTB_mensual['Fecha'] = pd.to_datetime(
+        df_FTB_mensual['Fecha'], errors='coerce'
+    )
+    df_FTB_mensual['Precio'] = pd.to_numeric(
+        df_FTB_mensual['Precio'], errors='coerce'
+    )
+    df_FTB_mensual = df_FTB_mensual.dropna(
+        subset=['Entrega', 'Entrega_dt', 'Fecha', 'Precio']
+    ).sort_values(['Entrega_dt', 'Fecha']).reset_index(drop=True)
+    df_FTB_mensual['Mes_Entrega'] = (
+        df_FTB_mensual['Entrega_dt'].dt.year * 12
+        + df_FTB_mensual['Entrega_dt'].dt.month
+    )
+    df_FTB_mensual['Mes_Fecha'] = (
+        df_FTB_mensual['Fecha'].dt.year * 12
+        + df_FTB_mensual['Fecha'].dt.month
+    )
+    entregas = df_FTB_mensual.drop_duplicates('Entrega').sort_values('Entrega_dt')
+    li_mesaño = entregas['Entrega'].tolist()
+    di_mesaño = dict(zip(entregas['Entrega'], entregas['Mes_Entrega']))
+    li_entregas_2425 = entregas.loc[
+        entregas['Entrega_dt'] >= pd.Timestamp(2024, 1, 1), 'Entrega'
+    ].tolist()
+    st.session_state.omip_mensual_preparado = (
+        df_FTB_mensual, di_mesaño, li_entregas_2425, li_mesaño
+    )
+    return st.session_state.omip_mensual_preparado
 
 
 def obtener_datos_mes_entrega(df_FTB_mensual, mes_entrega, entrega, df_omie_mensual):

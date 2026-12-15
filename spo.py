@@ -3,6 +3,7 @@ import time
 from datetime import datetime
 import pandas as pd
 from utils.auth import autenticar_google_sheets
+from apuestas import cargar_historicos_omip
 import base64
 
 #configuramos la web y cabecera
@@ -33,6 +34,10 @@ st.markdown(
 if 'client' not in st.session_state:
     #client=
     st.session_state.client=autenticar_google_sheets()
+
+# OMIP se descarga al inicio de la sesión y queda compartido por Coberturas
+# y Predicciones; los módulos posteriores solo consumen este histórico.
+cargar_historicos_omip()
 
 
 #if 'nombre' not in st.session_state:
