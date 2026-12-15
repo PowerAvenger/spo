@@ -494,6 +494,7 @@ if modo_juego == 'Coberturas':
                     st.session_state.cartera_operar,
                     hide_index=True,
                     use_container_width=True,
+                    height=410,
                     column_config={
                         'entrega': st.column_config.TextColumn(
                             'Mes de entrega', width='small'
