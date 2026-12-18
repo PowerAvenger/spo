@@ -3,6 +3,8 @@ from google.oauth2.service_account import Credentials
 import pandas as pd
 import streamlit as st
 from datetime import datetime
+import time
+from gspread.exceptions import APIError
 
 
 #ESTE CÓDIGO ES PARA PERMITIR EL ACCESO A LOS GOOGLE SHEETS DEL DRIVE
@@ -18,16 +20,25 @@ def autenticar_google_sheets():
 
 
 #ESTE CÓDIGO ES PARA ACCEDER A LOS DIFERENTES SHEETS - TODO EL CONTENIDO
-def acceder_google_sheets(spreadsheet_id): 
-    
-    sheet = st.session_state.client.open_by_key(spreadsheet_id)
-    
-    # Primera hoja por defecto
-    worksheet = sheet.sheet1  
-    # Obtener los datos como DataFrame
-    data = worksheet.get_all_records()
-    df = pd.DataFrame(data)
-    return worksheet, df
+def _ejecutar_sheets_con_reintentos(operacion, intentos=3, espera=5):
+    """Reintenta solo errores temporales de Google Sheets."""
+    for intento in range(intentos):
+        try:
+            return operacion()
+        except APIError as error:
+            codigo = getattr(getattr(error, "response", None), "status_code", None)
+            if codigo not in {429, 500, 502, 503, 504} or intento == intentos - 1:
+                raise
+            time.sleep(espera)
+
+
+def acceder_google_sheets(spreadsheet_id):
+    def leer_hoja():
+        sheet = st.session_state.client.open_by_key(spreadsheet_id)
+        worksheet = sheet.sheet1
+        return worksheet, pd.DataFrame(worksheet.get_all_records())
+
+    return _ejecutar_sheets_con_reintentos(leer_hoja)
 
 def acceder_google_sheets_parcial(spreadsheet_id): 
     """
