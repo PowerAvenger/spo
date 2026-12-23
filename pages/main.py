@@ -11,9 +11,12 @@ from apuestas import (
     cargar_historicos_omip)
 import time
 from datetime import datetime
+from threading import Lock
 #from utils.auth import acceder_google_sheets, autenticar_google_sheets
 #from utils.auth import acceder_google_sheets, autenticar_google_sheets
 import base64
+
+MAX_CIERRES_MENSUALES = 3
 
 if "cache_cleared" not in st.session_state:
     st.cache_data.clear()  # Limpiar caché al iniciar
@@ -45,6 +48,23 @@ def cargar_cierres():
     if st.session_state.df_cierres.empty and not list(st.session_state.df_cierres.columns):
         cabeceras = st.session_state.worksheet_cierres.row_values(1)
         st.session_state.df_cierres = pd.DataFrame(columns=cabeceras)
+
+
+def cierres_del_producto(entrega):
+    cierres = st.session_state.df_cierres
+    return cierres.loc[
+        cierres['nombre'].eq(st.session_state.nombre) & cierres['entrega'].eq(entrega)
+    ].copy()
+
+
+def porcentajes_cerrados(cierres):
+    porcentajes = pd.to_numeric(cierres['porcentaje_cubierto'], errors='coerce')
+    return porcentajes[porcentajes.gt(0)]
+
+
+@st.cache_resource
+def bloqueo_registro_cierres():
+    return Lock()
 
 
 def crear_aro_cobertura(porcentaje_cubierto):
@@ -84,18 +104,13 @@ def limpiar_producto_operar():
     on_dismiss=limpiar_producto_operar,
 )
 def gestionar_producto_operar(entrega, mes_entrega, df_futuros):
-    st.markdown(
-        f'## Gestionar producto <span style="color:#ff9f1c">{entrega.upper()}</span>',
-        unsafe_allow_html=True,
-    )
     df_cierres_usuario = pd.DataFrame()
+    porcentajes = pd.Series(dtype=float)
     cierres_por_sesion = pd.DataFrame(columns=['fecha_cotizacion', 'porcentaje'])
     if st.session_state.nombre != 'Invitad@':
         cargar_cierres()
-        df_cierres_usuario = st.session_state.df_cierres[
-            (st.session_state.df_cierres['nombre'] == st.session_state.nombre)
-            & (st.session_state.df_cierres['entrega'] == entrega)
-        ].copy()
+        df_cierres_usuario = cierres_del_producto(entrega)
+        porcentajes = porcentajes_cerrados(df_cierres_usuario)
         if not df_cierres_usuario.empty:
             df_cierres_usuario['fecha_cotizacion'] = pd.to_datetime(
                 df_cierres_usuario['fecha_cotizacion'], errors='coerce'
@@ -114,6 +129,12 @@ def gestionar_producto_operar(entrega, mes_entrega, df_futuros):
                     precio_cierre=('precio_cierre', 'last'),
                 )
             )
+    limite_alcanzado = len(porcentajes) >= MAX_CIERRES_MENSUALES
+    accion = 'Visualizar' if limite_alcanzado else 'Gestionar'
+    st.markdown(
+        f'## {accion} producto <span style="color:#ff9f1c">{entrega.upper()}</span>',
+        unsafe_allow_html=True,
+    )
     df_omie_vacio = pd.DataFrame(columns=['mes_apuesta', 'omie'])
     graf_cierres, _, _, _, df_futuro_cierre = obtener_datos_mes_entrega(
         df_futuros,
@@ -194,9 +215,7 @@ def gestionar_producto_operar(entrega, mes_entrega, df_futuros):
             st.rerun()
         return
 
-    porcentaje_cerrado = pd.to_numeric(
-        df_cierres_usuario['porcentaje_cubierto'], errors='coerce'
-    ).fillna(0).sum()
+    porcentaje_cerrado = porcentajes.sum()
     porcentaje_disponible = max(0, 100 - porcentaje_cerrado)
     opciones_porcentaje = list(range(10, int(porcentaje_disponible) + 1, 10))
 
@@ -205,6 +224,12 @@ def gestionar_producto_operar(entrega, mes_entrega, df_futuros):
     col_abierto.metric('Abierto', f'{porcentaje_disponible:.0f}%')
 
     clave_pendiente = f'cierre_pendiente_{entrega}'
+    clave_aviso = f'aviso_cierre_{entrega}'
+    if aviso := st.session_state.pop(clave_aviso, None):
+        st.warning(aviso)
+    if limite_alcanzado:
+        st.session_state.pop(clave_pendiente, None)
+        st.info('Has alcanzado el límite de tres cierres para este mes de entrega.')
     cierre_pendiente = st.session_state.get(clave_pendiente)
     if cierre_pendiente:
         st.warning(
@@ -218,29 +243,47 @@ def gestionar_producto_operar(entrega, mes_entrega, df_futuros):
         if col_confirmar.button(
             'Confirmar cierre', type='primary', width='stretch'
         ):
-            st.session_state.worksheet_cierres.append_row([
-                datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
-                st.session_state.nombre,
-                entrega,
-                cierre_pendiente['porcentaje'],
-                round(float(cierre_pendiente['precio']), 2),
-                cierre_pendiente['fecha_cotizacion'].strftime('%Y-%m-%d'),
-            ])
+            with bloqueo_registro_cierres():
+                cargar_cierres()
+                actuales = porcentajes_cerrados(cierres_del_producto(entrega))
+                puede_registrar = (
+                    len(actuales) < MAX_CIERRES_MENSUALES
+                    and cierre_pendiente['porcentaje'] <= 100 - actuales.sum()
+                )
+                if puede_registrar:
+                    st.session_state.worksheet_cierres.append_row([
+                        datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+                        st.session_state.nombre,
+                        entrega,
+                        cierre_pendiente['porcentaje'],
+                        round(float(cierre_pendiente['precio']), 2),
+                        cierre_pendiente['fecha_cotizacion'].strftime('%Y-%m-%d'),
+                    ])
             st.session_state.pop(clave_pendiente, None)
-            st.session_state.pop('producto_operar_seleccionado', None)
-            cargar_cierres()
+            if puede_registrar:
+                st.session_state.pop('producto_operar_seleccionado', None)
+            else:
+                st.session_state[clave_aviso] = (
+                    'La posición ha cambiado. Revisa los cierres que ya están registrados.'
+                )
             st.rerun()
-    elif opciones_porcentaje:
+    elif opciones_porcentaje or limite_alcanzado:
         porcentaje_cierre = st.selectbox(
             'Porcentaje a cerrar',
             options=opciones_porcentaje,
+            index=None if limite_alcanzado else 0,
             format_func=lambda porcentaje: f'{porcentaje}%',
             key=f'cierres_porcentaje_{entrega}',
+            disabled=limite_alcanzado,
         )
+        texto_registrar = 'Registrar cierre'
+        if not limite_alcanzado:
+            texto_registrar += f' del {porcentaje_cierre}% a {ultimo_precio:.2f} €/MWh'
         if st.button(
-            f'Registrar cierre del {porcentaje_cierre}% a {ultimo_precio:.2f} €/MWh',
+            texto_registrar,
             type='primary',
             width='stretch',
+            disabled=limite_alcanzado,
         ):
             st.session_state[clave_pendiente] = {
                 'porcentaje': porcentaje_cierre,
@@ -483,9 +526,9 @@ if modo_juego == 'Coberturas':
 
     with tab_operar:
         st.info(
-            'Aquí puedes gestionar tu cartera por mes de entrega. Pulsa '
-            '**Gestionar** para decidir si realizas un cierre o si te mantienes '
-            'abierto en la posición restante.',
+            ':yellow[Aquí puedes gestionar tu cartera por mes de entrega. Pulsa '
+            '**Gestionar** para decidir si realizas hasta tres cierres mensuales '
+            'o si te mantienes abierto en la posición restante.]',
             icon='ℹ️',
         )
         fecha_cotizacion_operar = st.empty()
@@ -543,30 +586,26 @@ if modo_juego == 'Coberturas':
                     ].tolist()
                     if st.session_state.nombre == 'Invitad@':
                         porcentaje_cerrado = 0
+                        numero_cierres = 0
                         gestionado = '🔴 NO'
                     else:
-                        porcentaje_cerrado = pd.to_numeric(
-                            df_cierres_usuario.loc[
-                                df_cierres_usuario['entrega'] == entrega,
-                                'porcentaje_cubierto',
-                            ],
-                            errors='coerce',
-                        ).fillna(0).sum()
-                        porcentaje_abierto = max(0, 100 - porcentaje_cerrado)
-                        gestionado = (
-                            '🟢 SI'
-                            if not df_cierres_usuario.loc[
-                                df_cierres_usuario['entrega'] == entrega
-                            ].empty
-                            else '🔴 NO'
-                        )
+                        cierres_mes = df_cierres_usuario.loc[
+                            df_cierres_usuario['entrega'].eq(entrega)
+                        ]
+                        porcentajes = porcentajes_cerrados(cierres_mes)
+                        porcentaje_cerrado = porcentajes.sum()
+                        numero_cierres = len(porcentajes)
+                        gestionado = '🟢 SI' if not cierres_mes.empty else '🔴 NO'
                     filas_cartera.append({
                         'entrega': entrega,
                         'evolucion_omip': precios,
                         'ultimo_omip': precios[-1] if precios else None,
                         'cobertura': crear_aro_cobertura(porcentaje_cerrado),
                         'gestionado': gestionado,
-                        'gestionar': 'Gestionar',
+                        'gestionar': (
+                            'Visualizar' if numero_cierres >= MAX_CIERRES_MENSUALES
+                            else 'Gestionar'
+                        ),
                     })
 
                 st.session_state.cartera_operar = pd.DataFrame(filas_cartera)
@@ -597,7 +636,7 @@ if modo_juego == 'Coberturas':
                         'gestionar': st.column_config.ButtonColumn(
                             'Acción',
                             type='primary',
-                            width='small',
+                            width=110,
                             on_click=seleccionar_producto_operar,
                             key='gestionar_producto_operar',
                         ),
