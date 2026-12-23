@@ -526,9 +526,10 @@ if modo_juego == 'Coberturas':
 
     with tab_operar:
         st.info(
-            ':yellow[Aquí puedes gestionar tu cartera por mes de entrega. Pulsa '
-            '**Gestionar** para decidir si realizas hasta tres cierres mensuales '
-            'o si te mantienes abierto en la posición restante.]',
+            'Aquí puedes gestionar tu cartera por mes de entrega. Pulsa '
+            '**Gestionar** para decidir si realizas '
+            ':yellow[hasta tres cierres mensuales] '
+            'o si te mantienes abierto en la posición restante.',
             icon='ℹ️',
         )
         fecha_cotizacion_operar = st.empty()
