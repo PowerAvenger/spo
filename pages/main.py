@@ -10,13 +10,22 @@ from apuestas import (
     obtener_omip_mensual, obtener_datos_mes_entrega, obtener_datos_mes_anterior,
     cargar_historicos_omip)
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from threading import Lock
+from zoneinfo import ZoneInfo
+
+from gspread.exceptions import GSpreadException
+from requests.exceptions import RequestException
 #from utils.auth import acceder_google_sheets, autenticar_google_sheets
 #from utils.auth import acceder_google_sheets, autenticar_google_sheets
 import base64
 
 MAX_CIERRES_MENSUALES = 3
+ZONA_PREDICCIONES = ZoneInfo('Europe/Madrid')
+MESES_PREDICCIONES = (
+    'ene', 'feb', 'mar', 'abr', 'may', 'jun',
+    'jul', 'ago', 'sep', 'oct', 'nov', 'dic',
+)
 
 if "cache_cleared" not in st.session_state:
     st.cache_data.clear()  # Limpiar caché al iniciar
@@ -777,7 +786,10 @@ if modo_juego == 'Coberturas':
 def cargar_apuestas():
     spreadsheet_id_apuestas = st.secrets['ID_DRIVE_APUESTAS']
     st.session_state.worksheet_apuestas, st.session_state.df_apuestas = acceder_google_sheets(spreadsheet_id_apuestas)
-    return
+    if st.session_state.df_apuestas.empty:
+        st.session_state.df_apuestas = st.session_state.df_apuestas.reindex(
+            columns=['mes_apuesta', 'nombre', 'apuesta', 'fecha_apuesta']
+        )
 
 
 if 'worksheet_apuestas' not in st.session_state or 'df_apuestas' not in st.session_state:
@@ -804,17 +816,43 @@ def autoplay_audio(file_path: str):
             unsafe_allow_html=True,
         )
 
-# usado para las predicciones cuando se abre el plazo
-def obtener_apuestas_mes(mes_apuesta):
-    
-    #df con las apuestas del mes_apuesta, usado para comprobar que no se repite ninguna 
-    df_mes_apuesta = st.session_state.df_apuestas[st.session_state.df_apuestas['mes_apuesta'] == mes_apuesta]
-    #df con todas las apuestas del usuario pero invertidas (la última es la primera), usado para visualización
-    df_apuestas_user = st.session_state.df_apuestas[st.session_state.df_apuestas['nombre'] == st.session_state.nombre].iloc[::-1]
-    #df usado para borrar en caso de actualizar la apuesta
-    df_apuesta_user = st.session_state.df_apuestas[(st.session_state.df_apuestas['mes_apuesta'] == mes_apuesta) & (st.session_state.df_apuestas['nombre'] == st.session_state.nombre)]
+def plazo_prediccion(ahora):
+    mes = ahora.month % 12 + 1
+    anio = ahora.year + int(ahora.month == 12)
+    cierre = datetime(anio, mes, 1, tzinfo=ZONA_PREDICCIONES)
+    return f'{MESES_PREDICCIONES[mes - 1]}-{anio % 100:02d}', cierre
 
-    return df_apuesta_user, df_apuestas_user, df_mes_apuesta #, ws, df_apuestas
+
+@st.cache_resource
+def bloqueo_registro_predicciones():
+    return Lock()
+
+
+def guardar_prediccion(mes, cierre, importe):
+    with bloqueo_registro_predicciones():
+        if datetime.now(ZONA_PREDICCIONES) >= cierre:
+            return 'El plazo de este mes ha terminado.'
+
+        cargar_apuestas()
+        apuestas_mes = st.session_state.df_apuestas.loc[
+            st.session_state.df_apuestas['mes_apuesta'].eq(mes)
+        ]
+        propias = apuestas_mes['nombre'].eq(st.session_state.nombre)
+        valores_ajenos = pd.to_numeric(apuestas_mes.loc[~propias, 'apuesta'], errors='coerce')
+        if valores_ajenos.eq(importe).any():
+            return 'Ese valor ya está registrado para este mes. Introduce otro.'
+
+        ahora = datetime.now(ZONA_PREDICCIONES)
+        if ahora >= cierre:
+            return 'El plazo de este mes ha terminado.'
+        fecha_registro = ahora.strftime('%Y-%m-%d %H:%M:%S')
+        hoja = st.session_state.worksheet_apuestas
+        if propias.any():
+            fila = int(apuestas_mes.index[propias][0]) + 2
+            hoja.update(range_name=f'C{fila}:D{fila}', values=[[importe, fecha_registro]])
+        else:
+            hoja.append_row([mes, st.session_state.nombre, importe, fecha_registro])
+    return None
 
 #df_omie_diario, meses_miniporra = obtener_omie_diario()
 df_omie_diario, meses_miniporra = obtener_omie_diario()
@@ -1352,107 +1390,54 @@ with tab5:
     #st.session_state.meff
 
 
-# APUESTAS --------------------------------------------------------------------------------------------------------------------------------
-#provisional
-mes_apuesta = None
-#mes_apuesta = 'dic-26'
-
-
 with tab6:
+    mes_apuesta, cierre_apuestas = plazo_prediccion(datetime.now(ZONA_PREDICCIONES))
+    ultimo_dia = cierre_apuestas.date() - timedelta(days=1)
+    st.info(
+        f'Plazo abierto para la **MiniPowerOMIE {mes_apuesta}** hasta el '
+        f'**{ultimo_dia:%d/%m/%Y} inclusive**, en hora peninsular.'
+    )
 
-    
-    
-    infogen_apuesta=st.empty()
-    infoper_apuesta=st.empty()
-    infoper1_apuesta=st.empty()        
-    intro_apuesta=st.empty()
-
-    # info general sobre el estado de la apertura o cierre
-    if mes_apuesta is None:
-        infogen_apuesta.info('Plazo cerrado.')
-        if st.session_state.nombre=='Invitad@':
-            infoper_apuesta.error('¡Regístrate para poder realizar predicciones!')
+    if st.session_state.nombre == 'Invitad@':
+        st.error('¡Regístrate para poder realizar predicciones!')
     else:
-        infogen_apuesta.info(f'¡Plazo abierto para la minipoweromie {mes_apuesta}!')
-    
-
-        if st.session_state.nombre=='Invitad@':
-            infoper_apuesta.error('¡Regístrate para poder realizar predicciones!')
-        else:
-            #ws, df_apuestas, df_apuestas_select = obtener_apuestas()
-            #df con las apuestas del mes_apuesta, usado para comprobar que no se repite ninguna 
-            #df_mes_apuesta=df_apuestas[df_apuestas['mes_apuesta']==mes_apuesta]
-            #df con todas las apuestas del usuario pero invertidas (la última es la primera), usado para visualización
-            #df_apuestas_user=df_apuestas[df_apuestas['nombre']==st.session_state.nombre].iloc[::-1]
-            #df usado para borrar en caso de actualizar la apuesta
-            #df_apuesta_user=df_apuestas[(df_apuestas['mes_apuesta']==mes_apuesta) & (df_apuestas['nombre']==st.session_state.nombre)]
-
-            #df_apuesta_user, df_apuestas_user, df_mes_apuesta, ws, st.session_state.df_apuestas = obtener_apuestas_mes(mes_apuesta)
-            df_apuesta_user, df_apuestas_user, df_mes_apuesta = obtener_apuestas_mes(mes_apuesta)
-            # usamos el df del usuario
-            # comprobamos primero si ya ha apostado para el mes_apuesta
-            if mes_apuesta in df_apuestas_user['mes_apuesta'].values:
-                infoper_apuesta.warning(f'Ya tienes la predicción realizada para {mes_apuesta}. Puedes modificarla hasta el cierre de las mismas.')
-                infoper1_apuesta.dataframe(df_apuesta_user, hide_index=True, width='stretch',
-                                column_config={
-                                    'apuesta': st.column_config.NumberColumn(format = '%.2f')
-                                    }
-                                )
-                #fila a borrar en el sheets de apuestas
-                apuesta_borrar=int(df_apuesta_user.index[0] + 2)
-            else:
-                infoper_apuesta.warning(f'Todavía no tienes realizada la predicción para {mes_apuesta}. Puedes añadirla y modificarla hasta el cierre de las mismas.')
-            
-                
-            form_apuesta=intro_apuesta.form('Formulario de introducción de predicciones')
-            with form_apuesta:
-                verif_apuesta=st.empty()
-                apuesta=st.number_input(f'Introduce el valor de la predicción para la #minipower {mes_apuesta}', min_value=0.00, step=.01, format='%0.2f')
-                # comprobamos segundo que no hay una apuesta igual para ese mes_apuesta
-                
-                
-
-                boton_apostar=st.form_submit_button('Registrar o actualizar predicción', width='stretch', type='primary')
-                if boton_apostar:
-                        #df_apuestas, df_apuestas_select=obtener_apuestas()
-                        if apuesta in df_mes_apuesta['apuesta'].values:
-                            verif_apuesta.error('Valor de predicción ya realizado. Por favor, ingresa una nueva!')
-                        else:
-                            verif_apuesta.success('Predicción válida. Registrando...')
-                            if not df_apuesta_user.empty:
-                                #ws.delete_rows(apuesta_borrar)
-                                st.session_state.worksheet_apuestas.delete_rows(apuesta_borrar)
-                            ahora=datetime.now()
-                            fecha_registro=ahora.strftime('%Y-%m-%d %H:%M:%S')
-                            # accedemos al sheets de apuestas
-                            
-                            #spreadsheet_id_apuestas = '1y3Zd6phwut0yDKX8rB_t7xvJ6J3pLV95P6VQxvl3fu8'
-                            #worksheet_apuestas, df_apuestas = acceder_google_sheets(spreadsheet_id_apuestas)
-
-                            nuevo_apuesta=[mes_apuesta, st.session_state.nombre, f'{apuesta:.2f}', fecha_registro,]
-                            #ws.append_row(nuevo_apuesta)
-                            st.session_state.worksheet_apuestas.append_row(nuevo_apuesta)
-                            
-                            #worksheet_apuestas.append_row(nuevo_apuesta)
-                            cargar_apuestas()
-
-                            #comprobamos el registro de la apuesta
-                            #worksheet_apuestas, df_apuestas = acceder_google_sheets(spreadsheet_id_apuestas)
-                            #df_apuesta_user, df_apuestas_user, df_mes_apuesta, ws, df_apuestas = obtener_apuestas_mes(mes_apuesta)
-                            df_apuesta_user, df_apuestas_user, df_mes_apuesta = obtener_apuestas_mes(mes_apuesta)
-                            #df_apuestas_user=df_apuestas[df_apuestas['nombre']==st.session_state.nombre].iloc[::-1]
-                            infoper_apuesta.warning(f'Ya tienes la predicción realizada para {mes_apuesta}. Puedes modificarla hasta el cierre de las mismas.')
-                            infoper1_apuesta.dataframe(df_apuesta_user, hide_index=True, width='stretch',
-                                column_config={
-                                    'apuesta': st.column_config.NumberColumn(format = '%.2f')
-                                    }
-                                )
-                            verif_apuesta.success('Predicción verificada!')
-                            #st.dataframe(df_apuestas_user, hide_index=True, width='stretch',
-                            #    column_config={
-                            #        'apuesta': st.column_config.NumberColumn(format = '%.2f')
-                            #        }
-                            #    )
+        apuestas = st.session_state.df_apuestas
+        prediccion_actual = apuestas.loc[
+            apuestas['mes_apuesta'].eq(mes_apuesta)
+            & apuestas['nombre'].eq(st.session_state.nombre)
+        ]
+        if st.session_state.pop('prediccion_guardada', None) == mes_apuesta:
+            st.success('Predicción guardada.')
+        tiene_prediccion = not prediccion_actual.empty
+        if tiene_prediccion:
+            st.info(f'Ya tienes una predicción para {mes_apuesta}. Puedes modificarla hasta el cierre.')
+            st.dataframe(
+                prediccion_actual, hide_index=True, width='stretch',
+                column_config={'apuesta': st.column_config.NumberColumn(format='%.2f')},
+            )
+        valor_actual = (
+            float(prediccion_actual.iloc[0]['apuesta']) if tiene_prediccion else 0.0
+        )
+        with st.form(f'prediccion_{mes_apuesta}'):
+            apuesta = st.number_input(
+                f'Introduce el valor de la predicción para {mes_apuesta}',
+                min_value=0.0, value=valor_actual, step=0.01, format='%.2f',
+                key=f'valor_prediccion_{mes_apuesta}',
+            )
+            if st.form_submit_button(
+                'Registrar o actualizar predicción', width='stretch', type='primary',
+            ):
+                try:
+                    error = guardar_prediccion(mes_apuesta, cierre_apuestas, round(apuesta, 2))
+                except (GSpreadException, RequestException):
+                    st.error('No se pudo guardar la predicción. Vuelve a intentarlo.')
+                else:
+                    if error:
+                        st.error(error)
+                    else:
+                        st.session_state.prediccion_guardada = mes_apuesta
+                        st.session_state.pop('df_apuestas', None)
+                        st.rerun()
     
     
 
