@@ -1394,8 +1394,8 @@ with tab6:
     mes_apuesta, cierre_apuestas = plazo_prediccion(datetime.now(ZONA_PREDICCIONES))
     ultimo_dia = cierre_apuestas.date() - timedelta(days=1)
     st.info(
-        f'Plazo abierto para la **MiniPowerOMIE {mes_apuesta}** hasta el '
-        f'**{ultimo_dia:%d/%m/%Y} inclusive**, en hora peninsular.'
+        f':yellow[Plazo abierto para la **MiniPowerOMIE {mes_apuesta}** hasta el '
+        f'**{ultimo_dia:%d/%m/%Y} inclusive**, en hora peninsular.]'
     )
 
     if st.session_state.nombre == 'Invitad@':
