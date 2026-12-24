@@ -350,13 +350,24 @@ modo_juego = st.segmented_control(
 if modo_juego != 'Coberturas':
     limpiar_producto_operar()
 
-if modo_juego == 'Coberturas':
-    st.markdown(
-        """
+es_cobertura = modo_juego == 'Coberturas'
+marca, lema, subtitulo, distintivo = (
+    ('COBER', '¡ESTRENAMOS JUEGO!', '¿Cierras o te la juegas?', 'NEW')
+    if es_cobertura else
+    ('SUPER', 'EL JUEGO CONTINÚA', 'Sé el nuevo MVPStarPower.', 'LEGACY')
+)
+variante_banner = 'coberpower' if es_cobertura else 'superpower'
+st.markdown(
+    """
         <style>
-        .coberpower-banner {
+        .banner-juego {
+            --fondo-banner: linear-gradient(110deg, #b9470c, #6f2108);
+            --marca-banner: linear-gradient(90deg, #28e5f3, #4ab7ff);
+            --acento-banner: #29dff4;
+            --anio-banner: #33d8f1;
+            --divisor-banner: #6d8aa0;
             align-items: center;
-            background: linear-gradient(110deg, #b9470c, #6f2108);
+            background: var(--fondo-banner);
             border-radius: 10px;
             box-sizing: border-box;
             display: flex;
@@ -364,7 +375,14 @@ if modo_juego == 'Coberturas':
             min-height: 72px;
             padding: 14px 20px;
         }
-        .coberpower-brand {
+        .banner-juego.superpower {
+            --fondo-banner: linear-gradient(110deg, #176344, #0c362b);
+            --marca-banner: linear-gradient(90deg, #b5f6b7, #63ebbe);
+            --acento-banner: #a7f3c7;
+            --anio-banner: #8df0c0;
+            --divisor-banner: #619581;
+        }
+        .banner-juego-marca {
             color: #ffffff;
             font-size: 28px;
             font-weight: 800;
@@ -372,34 +390,34 @@ if modo_juego == 'Coberturas':
             line-height: 1;
             white-space: nowrap;
         }
-        .coberpower-brand span {
-            background: linear-gradient(90deg, #28e5f3, #4ab7ff);
+        .banner-juego-marca span {
+            background: var(--marca-banner);
             background-clip: text;
             -webkit-background-clip: text;
             color: transparent;
         }
-        .coberpower-divider {
+        .banner-juego-divisor {
             align-self: stretch;
-            border-left: 1px solid #6d8aa0;
+            border-left: 1px solid var(--divisor-banner);
         }
-        .coberpower-copy {
+        .banner-juego-texto {
             color: #ffffff;
             flex: 1;
             font-size: 19px;
             line-height: 1.15;
         }
-        .coberpower-copy strong {
-            color: #29dff4;
+        .banner-juego-texto strong {
+            color: var(--acento-banner);
             display: block;
             font-size: 16px;
             letter-spacing: 1.5px;
         }
-        .coberpower-year {
-            color: #33d8f1;
+        .banner-juego-anio {
+            color: var(--anio-banner);
             font-size: 27px;
             font-weight: 800;
         }
-        .coberpower-new {
+        .banner-juego-distintivo {
             background: #ffbf2f;
             border-radius: 5px;
             color: #172d42;
@@ -410,24 +428,34 @@ if modo_juego == 'Coberturas':
             transform: rotate(-7deg);
         }
         @media (max-width: 620px) {
-            .coberpower-banner { gap: 12px; padding: 12px; }
-            .coberpower-brand { font-size: 22px; }
-            .coberpower-copy { font-size: 16px; }
-            .coberpower-copy strong { font-size: 12px; }
-            .coberpower-new { font-size: 10px; padding: 3px 5px; }
-            .coberpower-year { font-size: 22px; }
+            .banner-juego { gap: 12px; padding: 12px; }
+            .banner-juego-marca { font-size: 22px; }
+            .banner-juego-texto { font-size: 16px; }
+            .banner-juego-texto strong { font-size: 12px; }
+            .banner-juego-distintivo { font-size: 10px; padding: 3px 5px; }
+            .banner-juego-anio { font-size: 22px; }
+        }
+        @media (max-width: 480px) {
+            .banner-juego.superpower { flex-wrap: wrap; }
+            .superpower .banner-juego-marca { margin-right: auto; }
+            .superpower .banner-juego-divisor { display: none; }
+            .superpower .banner-juego-texto { flex-basis: 100%; order: 1; }
         }
         </style>
-        <div class="coberpower-banner">
-            <div class="coberpower-brand"><span>COBER</span>POWER</div>
-            <div class="coberpower-divider"></div>
-            <div class="coberpower-copy"><strong>¡ESTRENAMOS JUEGO!</strong>¿Cierras o te la juegas?</div>
-            <div class="coberpower-new">NEW</div>
-            <div class="coberpower-year">2027</div>
+    """
+    f"""
+        <div class="banner-juego {variante_banner}">
+            <div class="banner-juego-marca"><span>{marca}</span>POWER</div>
+            <div class="banner-juego-divisor"></div>
+            <div class="banner-juego-texto"><strong>{lema}</strong>{subtitulo}</div>
+            <div class="banner-juego-distintivo">{distintivo}</div>
+            <div class="banner-juego-anio">2027</div>
         </div>
-        """,
-        unsafe_allow_html=True,
-    )
+    """,
+    unsafe_allow_html=True,
+)
+
+if es_cobertura:
     tab_futuros, tab_operar, tab_cierres = st.tabs(
         ['Futuros', 'Operar', 'Cierres']
     )
