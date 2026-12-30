@@ -1232,7 +1232,11 @@ with tab3:
     graf_clasificacion = grafico_clasificacion(df_porra_desvios_porc)
     graf_clasificacion.update_layout(
         title=dict(
-            text=f'Clasificación SUPERPOWEROMIE {año_spo_selected}',
+            text=(
+                'Clasificación SUPERPOWEROMIE '
+                f'<span style="color:#ff9f1c">{año_spo_selected}</span>'
+            ),
+            font=dict(size=24),
             x=0.5,
             xanchor='center',
             xref='container',
