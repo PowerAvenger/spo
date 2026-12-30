@@ -1230,6 +1230,14 @@ with tab3:
     
     df_porra_desvios_porc, lista_starpowers, num_starpowers, ultimo_mes_porra, num_meses_porra = obtener_clasificacion_porc(df_acum_porc, sufijo_año_spo)
     graf_clasificacion = grafico_clasificacion(df_porra_desvios_porc)
+    graf_clasificacion.update_layout(
+        title=dict(
+            text=f'Clasificación SUPERPOWEROMIE {año_spo_selected}',
+            x=0.5,
+            xanchor='center',
+            xref='container',
+        )
+    )
 
     st.metric('Num. StarPowers', num_starpowers)
     st.plotly_chart(graf_clasificacion, width='stretch')
