@@ -17,6 +17,9 @@ from gspread.exceptions import APIError
 from google.oauth2.service_account import Credentials
 
 
+ANIOS_SUPERPOWEROMIE = ('2026', '2025', '2024')
+
+
 #ESTE CÓDIGO ES PARA PERMITIR EL ACCESO A LOS GOOGLE SHEETS DEL DRIVE
 def autenticar_google_sheets():
     # Rutas y configuraciones
@@ -282,6 +285,12 @@ def obtener_omie_diario():
 
     return df_omie_diario, meses_miniporra
     
+def acumular_desvios_por_mes(df_ranking):
+    df_acum_porc = df_ranking.pivot(index='nombre', columns='mes_apuesta', values='desvio_%')
+    df_acum_porc['contar'] = df_acum_porc.notna().sum(axis=1)
+    return df_acum_porc
+
+
 # los resultados mensuales se usan en la clasificación anual. Se selecciona el año de la spo
 # año_spo son las dos últimas cifras del año, 24 ó 25
 def resultados_mensuales(
@@ -353,8 +362,7 @@ def resultados_mensuales(
     # df de rankings según el AÑO SELECCIONADO, usado para la clasificacion general y las comparativas
     df_ranking_mensual_spo = df_ranking_mensual[df_ranking_mensual['mes_apuesta'].str.endswith(año_spo)]
     # creamos un df tipo tabla  (meses tipo ene-24 en las columnas, participantes en filas) con todas las apuestas del año seleccionado
-    df_acum_porc = df_ranking_mensual_spo.pivot(index = 'nombre', columns = 'mes_apuesta', values = 'desvio_%')
-    df_acum_porc['contar'] = df_acum_porc.notna().sum(axis = 1)
+    df_acum_porc = acumular_desvios_por_mes(df_ranking_mensual_spo)
 
     print('df_acum_porc')
     print (df_acum_porc)
@@ -510,7 +518,11 @@ def resultados_mensuales(
     print ('df_payoff_mensual_format')
     print (df_payoff_mensual_format)
    
-    return df_ranking_mensual_spo, df_acum_porc, df_omie_mensual, df_omie_mensual_spo, df_ranking_mensual_podio, df_ranking_mensual_nombre, (df_payoff_mensual_format, estilo_payoffs)
+    return (
+        df_ranking_mensual, df_acum_porc, df_omie_mensual, df_omie_mensual_spo,
+        df_ranking_mensual_podio, df_ranking_mensual_nombre,
+        (df_payoff_mensual_format, estilo_payoffs),
+    )
 
 
 def obtener_omie_omip(df_omie_mensual, combo_omip):
@@ -585,7 +597,7 @@ def grafico_omie_omip(df_omie_omip):
 
 
 
-def obtener_clasificacion_porc(df_acum_porc, año_spo):
+def obtener_clasificacion_porc(df_acum_porc, año_spo, *, doce_meses=False):
     
     df_porra_desvios_porc = df_acum_porc.copy()
     df_porra_desvios_porc = df_porra_desvios_porc.reset_index()
@@ -600,7 +612,7 @@ def obtener_clasificacion_porc(df_acum_porc, año_spo):
 
     #eliminamos aquellos participantes que llevan meses porra menos 2
     if num_meses_porra > 3:
-        if st.session_state.doce_meses:
+        if doce_meses:
            df_porra_desvios_porc = df_porra_desvios_porc[df_porra_desvios_porc['contar'] == num_meses_porra]
         else:
            df_porra_desvios_porc = df_porra_desvios_porc[df_porra_desvios_porc['contar'] >= num_meses_porra - 2]
@@ -653,7 +665,7 @@ def obtener_clasificacion_porc(df_acum_porc, año_spo):
 
     #eliminamos los valores más altos de cada participante
     if num_meses_porra > 3:
-        if not st.session_state.doce_meses:
+        if not doce_meses:
             df_porra_desvios_porc[li_meses_porra] = df_porra_desvios_porc[li_meses_porra].apply(eliminar_valores_mas_altos, axis=1)
     #print(df_porra_desvios_porc)
 
@@ -672,6 +684,24 @@ def obtener_clasificacion_porc(df_acum_porc, año_spo):
     num_starpowers=len(lista_starpowers)
 
     return df_porra_desvios_porc, lista_starpowers, num_starpowers, ultimo_mes_porra, num_meses_porra
+
+
+def obtener_podios_anuales(df_ranking_mensual, df_omie_diario):
+    fechas_omie = set(df_omie_diario.loc[df_omie_diario['omie'].notna(), 'fecha'].dt.normalize())
+    podios = []
+    for año in ANIOS_SUPERPOWEROMIE:
+        fin_de_año = pd.Timestamp(f'{año}-12-31')
+        sufijo = año[-2:]
+        ranking_anual = df_ranking_mensual.loc[df_ranking_mensual['mes_apuesta'].str.endswith(sufijo)]
+        if fin_de_año not in fechas_omie or ranking_anual['mes_apuesta'].nunique() != 12:
+            continue
+
+        acumulado = acumular_desvios_por_mes(ranking_anual)
+        clasificacion, *_ = obtener_clasificacion_porc(acumulado, sufijo)
+        nombres = clasificacion.dropna(subset=['Media'])['nombre'].head(3)
+        podios.append({'Año': int(año), **dict(enumerate(nombres, start=1))})
+
+    return pd.DataFrame(podios, columns=['Año', 1, 2, 3])
 
 
 def grafico_clasificacion(df_porra_desvios_porc):

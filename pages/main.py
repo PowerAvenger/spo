@@ -8,7 +8,7 @@ from apuestas import (
     filtrar_mes_apuesta, resultados, omie_mes_apuesta, virtual, resultados_mensuales, obtener_clasificacion_porc, 
     grafico_clasificacion, obtener_comparativa, grafico_comparativo, obtener_omie_omip, grafico_omie_omip, obtener_apuestas,
     obtener_omip_mensual, obtener_datos_mes_entrega, obtener_datos_mes_anterior,
-    cargar_historicos_omip)
+    cargar_historicos_omip, obtener_podios_anuales, ANIOS_SUPERPOWEROMIE)
 import time
 from datetime import datetime, timedelta
 from threading import Lock
@@ -1211,7 +1211,7 @@ with tab3:
         if 'doce_meses' not in st.session_state:
             st.session_state.doce_meses = False
 
-        año_spo_selected = st.selectbox('Selecciona el año', options=['2026','2025','2024'])
+        año_spo_selected = st.selectbox('Selecciona el año', options=ANIOS_SUPERPOWEROMIE)
         #if año_spo_selected == '2024':
         st.toggle('Prueba con los 12 meses', key='doce_meses')
         #nos quedamos con las dos últimas cifras del año, rollo 24 ó 25
@@ -1222,13 +1222,18 @@ with tab3:
     penalizar_no_cubrirse = st.session_state.get(
         'payoffs_penalizar_no_cubrirse', False
     )
-    df_ranking_mensual, df_acum_porc, df_omie_mensual_total, df_omie_mensual, df_ranking_mensual_podio, df_ranking_mensual, df_payoffs = resultados_mensuales(
+    (
+        df_ranking_mensual_total, df_acum_porc, df_omie_mensual_total, df_omie_mensual,
+        df_ranking_mensual_podio, df_ranking_mensual, df_payoffs,
+    ) = resultados_mensuales(
         df_omie_diario, sufijo_año_spo, combo_omip,
         penalizar_no_cubrirse=penalizar_no_cubrirse,
     )
 
     
-    df_porra_desvios_porc, lista_starpowers, num_starpowers, ultimo_mes_porra, num_meses_porra = obtener_clasificacion_porc(df_acum_porc, sufijo_año_spo)
+    df_porra_desvios_porc, lista_starpowers, num_starpowers, ultimo_mes_porra, num_meses_porra = obtener_clasificacion_porc(
+        df_acum_porc, sufijo_año_spo, doce_meses=st.session_state.doce_meses,
+    )
     graf_clasificacion = grafico_clasificacion(df_porra_desvios_porc)
     graf_clasificacion.update_layout(
         title=dict(
@@ -1314,14 +1319,25 @@ with tab_payoffs:
 
 # ESTADÍSTICAS-------------------------------------------------------------------------------
 with tab4:
-    st.info('En este apartado encontrarás los podios ganadores de cada **:orange[Mini Power OMIE]**',icon="ℹ️")
-
     iconos = {1: "🏆", 2: "🥈", 3: "🥉"}
-    df_ranking_mensual_podio = df_ranking_mensual_podio.rename(columns={pos: f"{iconos[pos]} {pos}°" for pos in [1, 2, 3]})
+    columnas_podio = {pos: f'{icono} {pos}°' for pos, icono in iconos.items()}
 
     def resaltar_nombre(nombre):
         color = 'background-color:yellow' if nombre == st.session_state.nombre else ''
         return color
+
+    st.subheader('Podios anuales de la SUPERPOWEROMIE')
+    df_podios_anuales = obtener_podios_anuales(df_ranking_mensual_total, df_omie_diario)
+    if df_podios_anuales.empty:
+        st.info('Aún no hay resultados anuales completos.')
+    else:
+        podios_anuales = df_podios_anuales.rename(columns=columnas_podio).style.map(
+            resaltar_nombre, subset=list(columnas_podio.values()),
+        )
+        st.dataframe(podios_anuales, width='stretch', hide_index=True)
+
+    st.info('En este apartado encontrarás los podios ganadores de cada **:orange[Mini Power OMIE]**',icon="ℹ️")
+    df_ranking_mensual_podio = df_ranking_mensual_podio.rename(columns=columnas_podio)
 
     df_podios_24 = df_ranking_mensual_podio[df_ranking_mensual_podio['mes_apuesta'].str.contains('24')]
     df_podios_24 = df_podios_24.style.map(resaltar_nombre, subset=[f"{iconos[1]} 1°", f"{iconos[2]} 2°", f"{iconos[3]} 3°"])
