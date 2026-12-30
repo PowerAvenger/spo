@@ -1,3 +1,5 @@
+from html import escape
+
 import pandas as pd
 import streamlit as st
 import requests
@@ -708,11 +710,11 @@ def obtener_podios_anuales(df_ranking_mensual, df_omie_diario):
 def grafico_clasificacion(df_porra_desvios_porc):
     nombres = df_porra_desvios_porc['nombre'].tolist()
     primeros = df_porra_desvios_porc.dropna(subset=['Media'])['nombre'].head(3)
-    iconos_por_nombre = dict(zip(primeros, ICONOS_PODIO.values()))
-    etiquetas = [
-        f'{nombre} {iconos_por_nombre[nombre]}' if nombre in iconos_por_nombre else nombre
-        for nombre in nombres
-    ]
+    etiquetas_podio = {
+        nombre: f'<span style="font-size:16px">{escape(str(nombre))} {icono}</span>'
+        for nombre, icono in zip(primeros, ICONOS_PODIO.values())
+    }
+    etiquetas = [etiquetas_podio.get(nombre, nombre) for nombre in nombres]
 
     graf_clasificacion=px.bar(df_porra_desvios_porc, x='Media',y='nombre',
                             orientation='h',
