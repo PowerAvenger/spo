@@ -731,6 +731,7 @@ def grafico_clasificacion(df_porra_desvios_porc):
         showlegend=False,
         margin=dict(l=250),
         bargap=.5,
+        barcornerradius=4,
         coloraxis_showscale=False
         
     )
