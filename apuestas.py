@@ -18,6 +18,7 @@ from google.oauth2.service_account import Credentials
 
 
 ANIOS_SUPERPOWEROMIE = ('2026', '2025', '2024')
+ICONOS_PODIO = {1: '🏆', 2: '🥈', 3: '🥉'}
 
 
 #ESTE CÓDIGO ES PARA PERMITIR EL ACCESO A LOS GOOGLE SHEETS DEL DRIVE
@@ -705,6 +706,14 @@ def obtener_podios_anuales(df_ranking_mensual, df_omie_diario):
 
 
 def grafico_clasificacion(df_porra_desvios_porc):
+    nombres = df_porra_desvios_porc['nombre'].tolist()
+    primeros = df_porra_desvios_porc.dropna(subset=['Media'])['nombre'].head(3)
+    iconos_por_nombre = dict(zip(primeros, ICONOS_PODIO.values()))
+    etiquetas = [
+        f'{nombre} {iconos_por_nombre[nombre]}' if nombre in iconos_por_nombre else nombre
+        for nombre in nombres
+    ]
+
     graf_clasificacion=px.bar(df_porra_desvios_porc, x='Media',y='nombre',
                             orientation='h',
                             height=800,
@@ -727,7 +736,10 @@ def grafico_clasificacion(df_porra_desvios_porc):
     graf_clasificacion.update_yaxes(
         autorange="reversed",
         title='',
-        tickfont=dict(size=12)
+        tickfont=dict(size=12),
+        tickmode='array',
+        tickvals=nombres,
+        ticktext=etiquetas,
         )
 
     graf_clasificacion.update_traces(

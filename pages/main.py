@@ -8,7 +8,7 @@ from apuestas import (
     filtrar_mes_apuesta, resultados, omie_mes_apuesta, virtual, resultados_mensuales, obtener_clasificacion_porc, 
     grafico_clasificacion, obtener_comparativa, grafico_comparativo, obtener_omie_omip, grafico_omie_omip, obtener_apuestas,
     obtener_omip_mensual, obtener_datos_mes_entrega, obtener_datos_mes_anterior,
-    cargar_historicos_omip, obtener_podios_anuales, ANIOS_SUPERPOWEROMIE)
+    cargar_historicos_omip, obtener_podios_anuales, ANIOS_SUPERPOWEROMIE, ICONOS_PODIO)
 import time
 from datetime import datetime, timedelta
 from threading import Lock
@@ -1319,8 +1319,7 @@ with tab_payoffs:
 
 # ESTADÍSTICAS-------------------------------------------------------------------------------
 with tab4:
-    iconos = {1: "🏆", 2: "🥈", 3: "🥉"}
-    columnas_podio = {pos: f'{icono} {pos}°' for pos, icono in iconos.items()}
+    columnas_podio = {pos: f'{icono} {pos}°' for pos, icono in ICONOS_PODIO.items()}
 
     def resaltar_nombre(nombre):
         color = 'background-color:yellow' if nombre == st.session_state.nombre else ''
@@ -1340,13 +1339,13 @@ with tab4:
     df_ranking_mensual_podio = df_ranking_mensual_podio.rename(columns=columnas_podio)
 
     df_podios_24 = df_ranking_mensual_podio[df_ranking_mensual_podio['mes_apuesta'].str.contains('24')]
-    df_podios_24 = df_podios_24.style.map(resaltar_nombre, subset=[f"{iconos[1]} 1°", f"{iconos[2]} 2°", f"{iconos[3]} 3°"])
+    df_podios_24 = df_podios_24.style.map(resaltar_nombre, subset=list(columnas_podio.values()))
 
     df_podios_25 = df_ranking_mensual_podio[df_ranking_mensual_podio['mes_apuesta'].str.contains('25')]
-    df_podios_25 = df_podios_25.style.map(resaltar_nombre, subset=[f"{iconos[1]} 1°", f"{iconos[2]} 2°", f"{iconos[3]} 3°"])
+    df_podios_25 = df_podios_25.style.map(resaltar_nombre, subset=list(columnas_podio.values()))
 
     df_podios_26 = df_ranking_mensual_podio[df_ranking_mensual_podio['mes_apuesta'].str.contains('26')]
-    df_podios_26 = df_podios_26.style.map(resaltar_nombre, subset=[f"{iconos[1]} 1°", f"{iconos[2]} 2°", f"{iconos[3]} 3°"])
+    df_podios_26 = df_podios_26.style.map(resaltar_nombre, subset=list(columnas_podio.values()))
 
     st.subheader('Podios de la SUPER POWER OMIE 2026')
     st.dataframe(df_podios_26, width='stretch', hide_index=True, height=470)
