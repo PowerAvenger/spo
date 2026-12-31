@@ -1197,14 +1197,16 @@ with tab2:
 
 # CLASIFICACIÓN GENERAL Y BATES A OMIP++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 with tab3:
+    with st.expander('Cómo se calcula la clasificación', icon='ℹ️'):
+        st.markdown(
+            'Aquí tenemos a los aspirantes al **:orange[MVPStarPower]** según el año seleccionado, '
+            'ordenados de menor a mayor desvío medio en porcentaje.\n\n'
+            'Por defecto se eliminan hasta los dos peores resultados si se han realizado más de :orange[10] predicciones.\n\n'
+            'Pero opcionalmente puedes visualizar una clasificación alternativa sólo para aquellos '
+            '**:orange[StarPowers]** con todas las predicciones realizadas.\n\n'
+            'Verás cómo la cosa cambia sustancialmente.'
+        )
 
-    
-    st.info('**Explicación**\n\n' 
-        'Aquí tenemos a los aspirantes al **:orange[MVPStarPower]** según el año seleccionado, ordenados de menor a mayor desvío medio en porcentaje.  '
-        'Por defecto se eliminan hasta los dos peores resultados si se han realizado más de :orange[10] predicciones. \n\n'
-        'Pero opcionalmente puedes visualizar una clasificación alternativa sólo para aquellos **:orange[StarPowers]** con todas las predicciones realizadas \n\n'
-        'Verás cómo la cosa cambia sustancialmente. \n'
-        , icon = "ℹ️")
     col_año, col_meses, col_starpowers = st.columns(3, vertical_alignment='center')
     año_spo_selected = col_año.selectbox('Selecciona el año', options=ANIOS_SUPERPOWEROMIE)
     doce_meses = col_meses.toggle('Prueba con los 12 meses', key='doce_meses')
