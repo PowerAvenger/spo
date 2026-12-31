@@ -732,10 +732,12 @@ def grafico_clasificacion(df_porra_desvios_porc):
         margin=dict(l=250),
         bargap=.5,
         barcornerradius=4,
+        separators=',.',
         coloraxis_showscale=False
         
     )
 
+    graf_clasificacion.update_xaxes(separatethousands=True)
     graf_clasificacion.update_yaxes(
         autorange="reversed",
         title='',
@@ -747,7 +749,9 @@ def grafico_clasificacion(df_porra_desvios_porc):
 
     graf_clasificacion.update_traces(
         width=.7,
-        texttemplate='%{x:.3f}', textposition='inside'
+        texttemplate='%{x:,.3f}',
+        textposition='inside',
+        hovertemplate='%{y}<br>%{x:,.3f} % de desvío medio<extra></extra>',
     )
 
     
