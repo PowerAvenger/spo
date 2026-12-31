@@ -1205,18 +1205,10 @@ with tab3:
         'Pero opcionalmente puedes visualizar una clasificación alternativa sólo para aquellos **:orange[StarPowers]** con todas las predicciones realizadas \n\n'
         'Verás cómo la cosa cambia sustancialmente. \n'
         , icon = "ℹ️")
-    col1, col2 = st.columns(2)
-    with col1:
-        
-        if 'doce_meses' not in st.session_state:
-            st.session_state.doce_meses = False
-
-        año_spo_selected = st.selectbox('Selecciona el año', options=ANIOS_SUPERPOWEROMIE)
-        #if año_spo_selected == '2024':
-        st.toggle('Prueba con los 12 meses', key='doce_meses')
-        #nos quedamos con las dos últimas cifras del año, rollo 24 ó 25
-        sufijo_año_spo = str(año_spo_selected)[-2:]
-    
+    col_año, col_meses, col_starpowers = st.columns(3, vertical_alignment='center')
+    año_spo_selected = col_año.selectbox('Selecciona el año', options=ANIOS_SUPERPOWEROMIE)
+    doce_meses = col_meses.toggle('Prueba con los 12 meses', key='doce_meses')
+    sufijo_año_spo = año_spo_selected[-2:]
 
     #df_omie_omip = obtener_omie_omip(df_omie_mensual, combo_omip)
     penalizar_no_cubrirse = st.session_state.get(
@@ -1232,7 +1224,7 @@ with tab3:
 
     
     df_porra_desvios_porc, lista_starpowers, num_starpowers, ultimo_mes_porra, num_meses_porra = obtener_clasificacion_porc(
-        df_acum_porc, sufijo_año_spo, doce_meses=st.session_state.doce_meses,
+        df_acum_porc, sufijo_año_spo, doce_meses=doce_meses,
     )
     graf_clasificacion = grafico_clasificacion(df_porra_desvios_porc)
     graf_clasificacion.update_layout(
@@ -1248,7 +1240,7 @@ with tab3:
         )
     )
 
-    st.metric('Num. StarPowers', num_starpowers)
+    col_starpowers.metric('Num. StarPowers', num_starpowers)
     st.plotly_chart(graf_clasificacion, width='stretch')
 
     st.subheader("Y tú, ¿bates a OMIP?",divider='rainbow')
