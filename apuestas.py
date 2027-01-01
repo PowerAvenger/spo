@@ -47,13 +47,25 @@ def _ejecutar_sheets_con_reintentos(operacion, intentos=3, espera=5):
             time.sleep(espera)
 
 
-def acceder_google_sheets(spreadsheet_id):
+def acceder_google_sheets(spreadsheet_id, **opciones_lectura):
     def leer_hoja():
         sheet = st.session_state.client.open_by_key(spreadsheet_id)
         worksheet = sheet.sheet1
-        return worksheet, pd.DataFrame(worksheet.get_all_records())
+        return worksheet, pd.DataFrame(worksheet.get_all_records(**opciones_lectura))
 
     return _ejecutar_sheets_con_reintentos(leer_hoja)
+
+
+def normalizar_precio_prediccion(valor):
+    """Conserva los importes numéricos y admite decimales escritos como texto."""
+    if isinstance(valor, str):
+        valor = valor.strip()
+        if re.fullmatch(r'[+-]?(?:\d{1,3}(?:\.\d{3})+|\d+),\d{1,2}', valor):
+            valor = valor.replace('.', '').replace(',', '.')
+        elif re.fullmatch(r'[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?', valor):
+            valor = valor.replace(',', '')
+    return pd.to_numeric(valor, errors='coerce')
+
 
 # OBTENEMOS DATOS DE LAS APUESTAS DEL GOOGLE SHEETS
 # Retornamos el listado de apuestas y lista de participantes para el mes seleccionado por el usuario
@@ -80,7 +92,6 @@ def obtener_apuestas():
 
 
 # SOLO USADO SI HAY PROBLEMAS DE ACCESO AL JSON DE HISTÓRICOS
-@st.cache_data
 def download_esios_id(id, fecha_ini, fecha_fin, agrupacion):
         
     token = st.secrets['ESIOS_API_KEY']
@@ -91,7 +102,8 @@ def download_esios_id(id, fecha_ini, fecha_fin, agrupacion):
     url_id = 'https://api.esios.ree.es/indicators'
     url=f'{url_id}/{id}?geo_ids[]=3&start_date={fecha_ini}T00:00:00&end_date={fecha_fin}T23:59:59&time_trunc={agrupacion}&time_agg=average'
     print(url)
-    response = requests.get(url, headers=cab)
+    response = requests.get(url, headers=cab, timeout=30)
+    response.raise_for_status()
     #print(response.status_code, response.text)
     #datos_origen = requests.get(url, headers=cab).json()
     datos_origen = response.json()
@@ -119,8 +131,6 @@ def download_esios_id(id, fecha_ini, fecha_fin, agrupacion):
     #df_spot['fecha'] = pd.to_datetime(df_spot['fecha']).dt.date
     df_spot=df_spot.rename(columns = {'value':'omie'})
     df_spot['omie'] = df_spot['omie'].round(2)
-    print('df_spot')
-    print(df_spot)
     
     return df_spot
 
@@ -135,11 +145,10 @@ import io
 from googleapiclient.http import MediaIoBaseDownload
 import json
 # LEEMOS JSON CON SPOT Y SSAA DEL DRIVE
-@st.cache_data
 def leer_json(file_id, _creds_dict):
     SCOPES = ['https://www.googleapis.com/auth/drive.readonly']
     creds = Credentials.from_service_account_info(_creds_dict, scopes=SCOPES)
-    service = build('drive', 'v3', credentials=creds)
+    service = build('drive', 'v3', credentials=creds, cache_discovery=False)
 
     request = service.files().get_media(fileId=file_id)
     buffer = io.BytesIO()
@@ -153,7 +162,7 @@ def leer_json(file_id, _creds_dict):
     
     # Convertir a DataFrame
     datos = pd.DataFrame(datos_json)
-    datos['datetime'] = pd.to_datetime(datos['datetime'], utc=True)
+    datos['datetime'] = pd.to_datetime(datos['datetime'], utc=True, errors='coerce')
     datos['datetime'] = datos['datetime'].dt.tz_convert('Europe/Madrid').dt.tz_localize(None)
     
     if 'id' in datos.columns and 'name' in datos.columns:
@@ -164,30 +173,20 @@ def leer_json(file_id, _creds_dict):
         # Datos tipo spot
         datos = datos[['datetime', 'value']]
         
-    datos['fecha']=datos['datetime'].dt.date
-    datos['hora']=datos['datetime'].dt.hour
-    datos['dia']=datos['datetime'].dt.day
-    datos['mes']=datos['datetime'].dt.month
-    datos['año']=datos['datetime'].dt.year
-    datos.set_index('datetime', inplace=True)
-
-    fecha_ini = datos['fecha'].min()
-    fecha_fin = datos['fecha'].max()
+    return agrupar_omie_diario(datos.rename(columns={'value': 'omie'}))
 
 
-    df_omie_diario = datos.groupby('fecha').agg({
-        'value':'mean',
-        'año': 'first',
-        'mes' : 'first'
-    }).rename(columns={'value': 'omie'}).reset_index()
-    
-
-    df_omie_diario = df_omie_diario[df_omie_diario['año'] >= 2024]
-    df_omie_diario['fecha'] = pd.to_datetime(df_omie_diario['fecha'])
-    print('df omie diario a partir del json')
-    print(df_omie_diario)
-    
-    return df_omie_diario #, fecha_ini, fecha_fin
+def agrupar_omie_diario(datos):
+    """Reduce los precios disponibles a una media por día peninsular."""
+    diario = pd.DataFrame({
+        'fecha': datos['datetime'].dt.normalize(),
+        'omie': pd.to_numeric(datos['omie'], errors='coerce'),
+    }).dropna()
+    diario = (
+        diario.loc[diario['fecha'].dt.year.ge(2024)]
+        .groupby('fecha', as_index=False)['omie'].mean()
+    )
+    return diario.assign(año=diario['fecha'].dt.year, mes=diario['fecha'].dt.month)
 
 # NO USADO!!!!!!!!!!!!!
 @st.cache_data
@@ -259,32 +258,30 @@ def cargar_historicos_omip():
         st.session_state.df_historicos_omip['Fecha'].max().date()
     )
 
-@st.cache_data
-def obtener_omie_diario(): 
-
+@st.cache_data(ttl=3600, max_entries=1, show_spinner='Cargando precios diarios de OMIE…')
+def obtener_omie_diario():
+    """Serie diaria compartida por Coberturas y Predicciones."""
     try:
-        with st.spinner('Cargando datos desde históricos...'):
-            #df_omie_diario = obtener_omie_horario_sheets()
-            FILE_ID = st.secrets['FILE_ID_SPOT']
-            CREDENTIALS = st.secrets['GOOGLE_SHEETS_CREDENTIALS']
-            df_omie_diario = leer_json(FILE_ID, CREDENTIALS)
-    except:
-        
-        with st.spinner('Cargando datos desde esios REE...'):
-            df_omie_diario = download_esios_id('600', '2024-01-01', '2026-12-31', 'day')
-        
-        
-
+        df_omie_diario = leer_json(
+            st.secrets['FILE_ID_SPOT'], st.secrets['GOOGLE_SHEETS_CREDENTIALS'],
+        )
+    except Exception:
+        df_omie_diario = pd.DataFrame()
+    if df_omie_diario.empty:
+        hoy = pd.Timestamp.now(tz='Europe/Madrid').date().isoformat()
+        try:
+            datos_esios = download_esios_id('600', '2024-01-01', hoy, 'day')
+            df_omie_diario = agrupar_omie_diario(datos_esios)
+        except Exception as exc:
+            raise RuntimeError('No se pudieron cargar los precios diarios de OMIE.') from exc
+        if df_omie_diario.empty:
+            raise RuntimeError('No hay precios diarios de OMIE disponibles.')
     meses = {1: 'ene', 2: 'feb', 3: 'mar', 4: 'abr', 5: 'may', 6: 'jun', 7: 'jul', 8: 'ago', 9: 'sep', 10: 'oct', 11: 'nov', 12: 'dic'}
     df_omie_diario['Entrega'] = df_omie_diario['mes'].map(meses)
     df_omie_diario['Entrega'] = df_omie_diario['Entrega'] + '-' + df_omie_diario['año'].astype(str).str[-2:]
     df_omie_diario['dia'] = df_omie_diario['fecha'].dt.day
-    df_omie_diario['dia'] = df_omie_diario['fecha'].dt.day
 
     meses_miniporra = df_omie_diario['Entrega'].unique().tolist()
-    print('df_omie_diario')
-    print(df_omie_diario)
-    print(meses_miniporra)
 
     return df_omie_diario, meses_miniporra
     

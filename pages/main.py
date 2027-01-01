@@ -3,7 +3,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import math
 from apuestas import (
-    autenticar_google_sheets, acceder_google_sheets,
+    autenticar_google_sheets, acceder_google_sheets, normalizar_precio_prediccion,
     omie_diario, obtener_omie_diario, 
     filtrar_mes_apuesta, resultados, omie_mes_apuesta, virtual, resultados_mensuales, obtener_clasificacion_porc, 
     grafico_clasificacion, obtener_comparativa, grafico_comparativo, obtener_omie_omip, grafico_omie_omip, obtener_apuestas,
@@ -26,10 +26,6 @@ MESES_PREDICCIONES = (
     'ene', 'feb', 'mar', 'abr', 'may', 'jun',
     'jul', 'ago', 'sep', 'oct', 'nov', 'dic',
 )
-
-if "cache_cleared" not in st.session_state:
-    st.cache_data.clear()  # Limpiar caché al iniciar
-    st.session_state.cache_cleared = True  # Evita que se borre en cada interacción
 
 if 'client' not in st.session_state: 
     st.session_state.client = autenticar_google_sheets()
@@ -455,9 +451,19 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+try:
+    df_omie_diario, meses_miniporra = obtener_omie_diario()
+except RuntimeError:
+    if not es_cobertura:
+        st.error('No se pudieron cargar los precios diarios de OMIE. Vuelve a intentarlo.')
+        st.stop()
+    df_omie_diario = pd.DataFrame()
+    meses_miniporra = []
+
+
 if es_cobertura:
-    tab_futuros, tab_operar, tab_cierres = st.tabs(
-        ['Futuros', 'Operar', 'Cierres']
+    tab_futuros, tab_operar, tab_cierres, tab_minicober = st.tabs(
+        ['Futuros', 'Operar', 'Cierres', 'MiniCober']
     )
 
     with tab_futuros:
@@ -805,6 +811,25 @@ if es_cobertura:
                         },
                     )
 
+    with tab_minicober:
+        if df_omie_diario.empty:
+            st.warning('No se pudieron cargar los precios diarios de OMIE. Vuelve a intentarlo.')
+        else:
+            entrega_minicober = st.selectbox(
+                'Mes de entrega', options=meses_miniporra[::-1],
+                key='minicober_mes_entrega',
+            )
+            spot_mes = df_omie_diario.loc[
+                df_omie_diario['Entrega'].eq(entrega_minicober), ['fecha', 'omie'],
+            ]
+            st.dataframe(
+                spot_mes, hide_index=True, width='stretch',
+                column_config={
+                    'fecha': st.column_config.DateColumn('Fecha', format='DD/MM/YYYY'),
+                    'omie': st.column_config.NumberColumn('OMIE diario (€/MWh)', format='%.2f'),
+                },
+            )
+
     if st.button('Salir'):
         st.session_state.nombre = None
         st.switch_page('spo.py')
@@ -813,14 +838,25 @@ if es_cobertura:
 
 def cargar_apuestas():
     spreadsheet_id_apuestas = st.secrets['ID_DRIVE_APUESTAS']
-    st.session_state.worksheet_apuestas, st.session_state.df_apuestas = acceder_google_sheets(spreadsheet_id_apuestas)
-    if st.session_state.df_apuestas.empty:
-        st.session_state.df_apuestas = st.session_state.df_apuestas.reindex(
+    hoja, apuestas = acceder_google_sheets(
+        spreadsheet_id_apuestas, value_render_option='UNFORMATTED_VALUE',
+        numericise_ignore=['all'],
+    )
+    if apuestas.empty:
+        apuestas = apuestas.reindex(
             columns=['mes_apuesta', 'nombre', 'apuesta', 'fecha_apuesta']
         )
+    apuestas['apuesta'] = apuestas['apuesta'].map(normalizar_precio_prediccion)
+    st.session_state.worksheet_apuestas = hoja
+    st.session_state.df_apuestas = apuestas
+    st.session_state.apuestas_leidas_sin_formato = True
 
 
-if 'worksheet_apuestas' not in st.session_state or 'df_apuestas' not in st.session_state:
+if (
+    'worksheet_apuestas' not in st.session_state
+    or 'df_apuestas' not in st.session_state
+    or not st.session_state.get('apuestas_leidas_sin_formato', False)
+):
     cargar_apuestas()
 
 # Obtenemos los históricos de MEFF
@@ -877,15 +913,18 @@ def guardar_prediccion(mes, cierre, importe):
         hoja = st.session_state.worksheet_apuestas
         if propias.any():
             fila = int(apuestas_mes.index[propias][0]) + 2
-            hoja.update(range_name=f'C{fila}:D{fila}', values=[[importe, fecha_registro]])
+            hoja.update(
+                range_name=f'C{fila}:D{fila}', values=[[importe, fecha_registro]],
+                value_input_option='RAW',
+            )
         else:
-            hoja.append_row([mes, st.session_state.nombre, importe, fecha_registro])
+            hoja.append_row(
+                [mes, st.session_state.nombre, importe, fecha_registro],
+                value_input_option='RAW',
+            )
     return None
 
-#df_omie_diario, meses_miniporra = obtener_omie_diario()
-df_omie_diario, meses_miniporra = obtener_omie_diario()
 meses_miniporra_invertidos = list(reversed(meses_miniporra))
-#print(meses_miniporra_invertidos)
 df_FTB_mensual, di_mesaño, li_entregas_2425, li_mesaño = obtener_omip_mensual()
 valores_omip_last3 = obtener_datos_mes_anterior(df_FTB_mensual)
 combo_omip = valores_omip_last3.set_index('Entrega')['Precio'].to_dict()
@@ -897,7 +936,7 @@ print(combo_omip)
 df_omip = pd.DataFrame({'mes_miniporra' : meses_miniporra,'omip' : valores_omip})
 
 
-if 'mes_miniporra_select' not in st.session_state:
+if st.session_state.get('mes_miniporra_select') not in meses_miniporra:
     st.session_state.mes_miniporra_select = meses_miniporra_invertidos[0]
 
 print(f'Mes miniporra seleccionado: {st.session_state.mes_miniporra_select}')
