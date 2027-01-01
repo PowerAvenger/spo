@@ -6,6 +6,7 @@ from apuestas import agrupar_omie_horario
 from coberturas import (
     calcular_ranking_minicober,
     graficar_ahorro_minicober,
+    graficar_spot_minicober,
     liquidar_minicober,
     spot_publicado_del_mes,
 )
@@ -44,6 +45,7 @@ class MiniCoberTest(unittest.TestCase):
             ('Cubierto', 'ene-27', '2026-12-29 12:00:00', 100, 70),
             ('Mixto', 'ene-27', '2026-12-30 12:00:00', 60, 100),
             ('Mixto', 'ene-27', '2027-01-01 01:05:00', 20, 90),
+            ('Mixto', 'ene-27', '2027-01-01 03:00:00', 20, 85),
             ('Abierto', 'ene-27', '2026-12-30 13:00:00', 0, ''),
             ('Sin precio', 'ene-27', '2026-12-30 12:00:00', 20, ''),
         ], columns=['nombre', 'entrega', 'fecha_operacion', 'porcentaje_cubierto', 'precio_cierre'])
@@ -62,10 +64,21 @@ class MiniCoberTest(unittest.TestCase):
         self.assertAlmostEqual(ranking['cubierto'].iloc[1], 200 / 3)
         self.assertTrue(pd.isna(ranking['posicion'].iloc[-1]))
         self.assertEqual(list(detalles), ['Cubierto', 'Mixto'])
-        self.assertEqual(detalles['Mixto']['ahorro'].tolist(), [-12.0, 0.0, 18.0])
-        self.assertEqual(detalles['Mixto']['ahorro'].sum(), spot.sum() - ranking['coste_total'].iloc[1])
-        self.assertEqual(detalles['Mixto']['spot'].tolist(), [80, 100, 120])
-        self.assertEqual(detalles['Mixto']['precio_cobertura'].round(2).tolist(), [100.0, 100.0, 97.5])
+        detalle = detalles['Mixto']
+        self.assertEqual(detalle.horario['ahorro'].tolist(), [-12.0, 0.0, 18.0])
+        self.assertEqual(detalle.horario['ahorro'].sum(), spot.sum() - ranking['coste_total'].iloc[1])
+        self.assertEqual(detalle.horario['spot'].tolist(), [80, 100, 120])
+        self.assertEqual(detalle.horario['precio_cobertura'].round(2).tolist(), [100.0, 100.0, 97.5])
+
+        barras, primer_cierre, segundo_cierre = graficar_spot_minicober(spot, detalle.cierres_aplicados).data
+        self.assertEqual(barras.type, 'bar')
+        self.assertEqual(list(barras.y), [80, 100, 120])
+        self.assertEqual(primer_cierre.name, '60,00 % · 100,00 €/MWh')
+        self.assertEqual(list(primer_cierre.y), [100, 100])
+        self.assertEqual(list(primer_cierre.x), [pd.Timestamp('2026-12-31 23:00'), pd.Timestamp('2027-01-01 02:00')])
+        self.assertEqual(segundo_cierre.name, '20,00 % · 90,00 €/MWh')
+        self.assertEqual(list(segundo_cierre.y), [90, 90])
+        self.assertEqual(list(segundo_cierre.x), [pd.Timestamp('2027-01-01 01:00'), pd.Timestamp('2027-01-01 02:00')])
 
     def test_mapa_muestra_todos_los_dias_y_las_dos_horas_del_cambio_de_otoño(self):
         horas = pd.to_datetime(['2027-10-31 00:00Z', '2027-10-31 01:00Z'], utc=True)
@@ -94,6 +107,10 @@ class MiniCoberTest(unittest.TestCase):
             '<b>31/10/2027 02:00 CET</b><br>Precio spot: 110,00 €/MWh'
             '<br>Precio medio cobertura: 80,00 €/MWh<br>Ahorro frente a OMIE: +15,00 €',
         )
+
+        barras, = graficar_spot_minicober(detalle['spot']).data
+        self.assertEqual(barras.x[1] - barras.x[0], pd.Timedelta(hours=1))
+        self.assertEqual(list(barras.customdata), ['31/10/2027 02:00 CEST', '31/10/2027 02:00 CET'])
 
     def test_incluye_tambien_las_horas_publicadas_de_mañana(self):
         horario = pd.DataFrame({

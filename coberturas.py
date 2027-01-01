@@ -1,5 +1,7 @@
 """Liquidación horaria de las coberturas mensuales de Coberpower."""
 
+from dataclasses import dataclass
+
 import pandas as pd
 import plotly.graph_objects as go
 
@@ -7,6 +9,12 @@ from apuestas import entrega_mensual_a_fecha
 
 
 ZONA_ENTREGA = 'Europe/Madrid'
+
+
+@dataclass
+class DetalleMinicober:
+    horario: pd.DataFrame
+    cierres_aplicados: pd.DataFrame
 
 
 def spot_publicado_del_mes(spot_horario, entrega, ahora):
@@ -76,11 +84,15 @@ def liquidar_minicober(spot, cierres, participantes, entrega):
         cobertura_media = cubierto.mean() * 100
         if cubierto.gt(0).any():
             coste_cubierto = coste - spot * (1 - cubierto)
-            detalle_por_participante[nombre] = pd.DataFrame({
+            detalle_horario = pd.DataFrame({
                 'spot': spot,
                 'precio_cobertura': coste_cubierto / cubierto.where(cubierto.gt(0)),
                 'ahorro': spot - coste,
             })
+            detalle_por_participante[nombre] = DetalleMinicober(
+                horario=detalle_horario,
+                cierres_aplicados=operaciones.loc[operaciones['hora_efectiva'].le(spot.index[-1])],
+            )
         filas.append({
             'nombre': nombre,
             'cubierto': cobertura_media,
@@ -101,6 +113,13 @@ def calcular_ranking_minicober(spot, cierres, participantes, entrega):
     return ranking
 
 
+def etiquetas_horarias(horas):
+    ambiguas = horas.tz_localize(None).duplicated(keep=False)
+    etiquetas = pd.Series(horas.strftime('%d/%m/%Y %H:%M'), index=horas)
+    etiquetas.loc[ambiguas] = horas[ambiguas].strftime('%d/%m/%Y %H:%M %Z')
+    return etiquetas
+
+
 def graficar_ahorro_minicober(detalle_horario, entrega):
     inicio = entrega_mensual_a_fecha(entrega).tz_localize(ZONA_ENTREGA)
     fin = inicio + pd.DateOffset(months=1)
@@ -111,12 +130,10 @@ def graficar_ahorro_minicober(detalle_horario, entrega):
     datos = detalle_horario.reindex(horas_mes).assign(
         dia=horas_mes.day,
         periodo_horario=horas_mes.hour + 1,
-        instante=horas_mes.strftime('%d/%m/%Y %H:%M'),
+        instante=etiquetas_horarias(horas_mes),
     )
     datos['hora'] = datos['periodo_horario'].astype(str)
     datos.loc[horas_repetidas, 'hora'] += ' (2.ª)'
-    horas_ambiguas = horas_locales.duplicated(keep=False)
-    datos.loc[horas_ambiguas, 'instante'] = horas_mes[horas_ambiguas].strftime('%d/%m/%Y %H:%M %Z')
     separadores_es = str.maketrans(',.', '.,')
 
     def formatear_precio(valor):
@@ -164,5 +181,58 @@ def graficar_ahorro_minicober(detalle_horario, entrega):
             title='Hora peninsular', type='category', autorange='reversed',
             categoryorder='array', categoryarray=horas, tickmode='array', tickvals=horas,
         ),
+    )
+    return figura
+
+
+def graficar_spot_minicober(spot, cierres_aplicados=None):
+    horas_locales = spot.index.tz_convert(ZONA_ENTREGA)
+    # Plotly recibe instantes UTC para que las dos horas del cambio de otoño sean distintas.
+    horas_utc = spot.index.tz_convert('UTC').tz_localize(None)
+    figura = go.Figure(go.Bar(
+        x=horas_utc + pd.Timedelta(minutes=30),
+        y=spot.to_numpy(),
+        width=55 * 60 * 1000,
+        name='Spot OMIE',
+        marker_color='#3b82f6',
+        customdata=etiquetas_horarias(horas_locales).tolist(),
+        hovertemplate='<b>%{customdata}</b><br>Precio spot: %{y:,.2f} €/MWh<extra></extra>',
+    ))
+
+    if cierres_aplicados is not None:
+        inicio = horas_utc[0]
+        fin = horas_utc[-1] + pd.Timedelta(hours=1)
+        separadores_es = str.maketrans(',.', '.,')
+        cierres_ordenados = cierres_aplicados.sort_values('hora_efectiva', kind='stable')
+        for cierre in cierres_ordenados.itertuples(index=False):
+            inicio_cierre = max(inicio, cierre.hora_efectiva.tz_localize(None))
+            porcentaje = f'{cierre.porcentaje_cubierto:,.2f}'.translate(separadores_es)
+            precio = f'{cierre.precio_cierre:,.2f}'.translate(separadores_es)
+            figura.add_trace(go.Scatter(
+                x=[inicio_cierre, fin],
+                y=[cierre.precio_cierre, cierre.precio_cierre],
+                mode='lines',
+                name=f'{porcentaje} % · {precio} €/MWh',
+                line=dict(width=3, dash='dash'),
+                hoverinfo='skip',
+            ))
+
+    dias = horas_locales.normalize().unique()
+    dias_eje = dias[::(len(dias) + 9) // 10]
+    figura.update_layout(
+        title='Spot horario y coberturas',
+        height=430,
+        margin=dict(l=60, r=15, t=55, b=55),
+        separators=',.',
+        hoverlabel=dict(font=dict(size=18)),
+        showlegend=True,
+        legend=dict(orientation='h', yanchor='top', y=-0.18),
+        xaxis=dict(
+            title='Día de entrega',
+            tickmode='array',
+            tickvals=dias_eje.tz_convert('UTC').tz_localize(None),
+            ticktext=dias_eje.strftime('%d/%m'),
+        ),
+        yaxis=dict(title='Precio (€/MWh)'),
     )
     return figura

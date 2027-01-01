@@ -85,8 +85,6 @@ def obtener_apuestas():
 
     star_powers = st.session_state.df_apuestas['nombre'].unique().tolist()
 
-    print ('df_apuestas_select')
-    print (df_apuestas_select)
 
     return  df_apuestas_select, star_powers 
 
@@ -103,10 +101,8 @@ def download_esios_id(id, fecha_ini, fecha_fin, agrupacion):
     }
     url_id = 'https://api.esios.ree.es/indicators'
     url=f'{url_id}/{id}?geo_ids[]=3&start_date={fecha_ini}T00:00:00&end_date={fecha_fin}T23:59:59&time_trunc={agrupacion}&time_agg=average'
-    print(url)
     response = requests.get(url, headers=cab, timeout=30)
     response.raise_for_status()
-    #print(response.status_code, response.text)
     #datos_origen = requests.get(url, headers=cab).json()
     datos_origen = response.json()
     
@@ -207,8 +203,6 @@ def obtener_omie_horario_sheets():
         'año': 'first',
         'mes' : 'first'
     }).reset_index()
-    print('df omie diario sheets')
-    #print(df_omie_diario)
     return df_omie_diario
 
 
@@ -331,10 +325,6 @@ def resultados_mensuales(
     df_omie_mensual = df_omie_mensual.rename(columns = {'Entrega' : 'mes_apuesta'})
     df_omie_mensual['mes_apuesta'] = pd.Categorical(df_omie_mensual['mes_apuesta'], categories = meses_personalizados, ordered = True)
     df_omie_mensual = df_omie_mensual.sort_values('mes_apuesta')
-    print('df_omie_mensual')
-    print(df_omie_mensual)
-    #print(df_omie_mensual.dtypes)
-    #print(df_omie_mensual.head())
 
     #usado para el año seleccionado de la superpoweromie
     df_omie_mensual_spo = df_omie_mensual.copy()
@@ -359,8 +349,6 @@ def resultados_mensuales(
        
     df_ranking_mensual = df_ranking_mensual.drop(columns=['omie', 'fecha_apuesta'])
 
-    print('df ranking mensual')
-    print(df_ranking_mensual)
        
     #creamos un df filas = meses apuesta tipo ene-24 y en las columnas 1, 2 y 3 podio ganador
     df_ranking_mensual_podio = df_ranking_mensual[df_ranking_mensual['posicion'].isin([1,2,3])].pivot(
@@ -372,15 +360,12 @@ def resultados_mensuales(
     df_ranking_mensual_podio['mes_apuesta'] = pd.Categorical(df_ranking_mensual_podio['mes_apuesta'], categories=meses_personalizados, ordered=True)
     df_ranking_mensual_podio = df_ranking_mensual_podio.sort_values('mes_apuesta')
 
-    #print(df_ranking_mensual_podio)
     
     # df de rankings según el AÑO SELECCIONADO, usado para la clasificacion general y las comparativas
     df_ranking_mensual_spo = df_ranking_mensual[df_ranking_mensual['mes_apuesta'].str.endswith(año_spo)]
     # creamos un df tipo tabla  (meses tipo ene-24 en las columnas, participantes en filas) con todas las apuestas del año seleccionado
     df_acum_porc = acumular_desvios_por_mes(df_ranking_mensual_spo)
 
-    print('df_acum_porc')
-    print (df_acum_porc)
 
     #tabla con los starpowers y los desvíos de la apuesta sobre omie por meses de la spo. 
     #positivo es que la apuesta fue mayor que omie. negativo que fue menor
@@ -388,8 +373,6 @@ def resultados_mensuales(
     df_acum_desvio = df_ranking_mensual_spo.pivot(index = 'nombre', columns = 'mes_apuesta', values = 'desvio')
     df_acum_desvio['contar'] = df_acum_desvio.notna().sum(axis = 1)
     
-    print('df_acum_desvio')
-    #print (df_acum_desvio)
 
     #df usado para los payoff-------------------------------------------------------------------------------------
     df_payoff = df_omie_mensual_spo.copy()
@@ -442,8 +425,6 @@ def resultados_mensuales(
     meses_ordenados = [m for m in meses_personalizados if m in meses_presentes]   
     df_payoff['mes_apuesta'] = pd.Categorical(df_payoff['mes_apuesta'], categories=meses_ordenados, ordered=True)
 
-    print('df payoff')
-    print(df_payoff)
 
 
 
@@ -481,8 +462,6 @@ def resultados_mensuales(
     #df_payoff_mensual = df_payoff_mensual[orden_meses]
     df_payoff_mensual['Total'] = df_payoff_mensual.sum(axis=1)
 
-    print('df payoff mensual')
-    print(df_payoff_mensual)
 
     df_payoff_mensual_format = df_payoff_mensual.copy()
     columnas_a_formatear = [col for col in df_payoff_mensual_format.columns if col in horas_meses or col == "payoff_jugador" or col=='Total']
@@ -530,8 +509,6 @@ def resultados_mensuales(
             subset=columnas_a_formatear, na_rep='NP'
         ).apply(estilo_columna, subset=columnas_a_formatear)
 
-    print ('df_payoff_mensual_format')
-    print (df_payoff_mensual_format)
    
     return (
         df_ranking_mensual, df_acum_porc, df_omie_mensual, df_omie_mensual_spo,
@@ -544,17 +521,11 @@ def obtener_omie_omip(df_omie_mensual, combo_omip):
     df_omie_omip = df_omie_mensual.copy()
     
     df_omie_omip['omip'] = df_omie_omip['mes_apuesta'].map(combo_omip)
-    print('df_omie_omip')
-    print (df_omie_omip) 
-    print("Dtypes justo antes de la resta:")
-    print(df_omie_omip.dtypes)
     df_omie_omip['omip'] = pd.to_numeric(df_omie_omip['omip'], errors='coerce')
     df_omie_omip['dif'] = df_omie_omip['omip'] - df_omie_omip['omie']
     df_omie_omip['dif%'] = df_omie_omip['dif'] * 100 / df_omie_omip['omie']
     df_omie_omip['dif%_abs'] = df_omie_omip['dif%'].abs()
     
-    print('df_omie_omip')
-    print (df_omie_omip)    
 
     return df_omie_omip
 
@@ -618,7 +589,6 @@ def obtener_clasificacion_porc(df_acum_porc, año_spo, *, doce_meses=False):
     df_porra_desvios_porc = df_porra_desvios_porc.reset_index()
     #contamos los meses que llevamos jugando
     num_meses_porra = sum(año_spo in col for col in df_porra_desvios_porc.columns)
-    print(f'numero meses porra = {num_meses_porra}')
     #pasamos a numericos los datos de 'contar', para poder filtrar las que nos interesan
     df_porra_desvios_porc['contar'] = df_porra_desvios_porc['contar'].apply(pd.to_numeric, errors='coerce')
     
@@ -634,7 +604,6 @@ def obtener_clasificacion_porc(df_acum_porc, año_spo, *, doce_meses=False):
     
     #eliminamos espacios en los nombres de las columnas (por si acaso)
     df_porra_desvios_porc.columns = df_porra_desvios_porc.columns.str.strip()
-    #print(df_porra_desvios_porc)
 
     #meses_ordenados = ['ene-24', 'feb-24', 'mar-24', 'abr-24', 'may-24', 'jun-24', 
     #               'jul-24', 'ago-24', 'sep-24', 'oct-24', 'nov-24', 'dic-24']
@@ -646,18 +615,13 @@ def obtener_clasificacion_porc(df_acum_porc, año_spo, *, doce_meses=False):
     li_meses_porra_no_ordenado = [col for col in df_porra_desvios_porc.columns if año_spo in col]
     # Ordenar las columnas según el formato de mes (mes-año)
     li_meses_porra = [mes for mes in meses_ordenados if mes in li_meses_porra_no_ordenado]
-    #print (li_meses_porra)
     #obtenemos el último mes
     ultimo_mes_porra = li_meses_porra[-1]
-    print(f'Último mes porra: {ultimo_mes_porra}')
 
     df_porra_desvios_porc = df_porra_desvios_porc.loc[:, ['nombre'] + li_meses_porra]
-    #print(df_porra_desvios_porc)
     #df_porra_desvios_porc=df_porra_desvios_porc[['nombre']+li_meses_porra]
     #convertimos los valores de los desvíos% de todos los meses en numericos
     df_porra_desvios_porc[li_meses_porra] = df_porra_desvios_porc[li_meses_porra].apply(pd.to_numeric, errors='coerce')
-    #print(df_porra_desvios_porc)
-    #print (df_porra_desvios_porc)
 
     def eliminar_valores_mas_altos(row):
         # Filtrar solo los valores válidos (no NaN)
@@ -682,7 +646,6 @@ def obtener_clasificacion_porc(df_acum_porc, año_spo, *, doce_meses=False):
     if num_meses_porra > 3:
         if not doce_meses:
             df_porra_desvios_porc[li_meses_porra] = df_porra_desvios_porc[li_meses_porra].apply(eliminar_valores_mas_altos, axis=1)
-    #print(df_porra_desvios_porc)
 
     #añadimos columna con la suma y la media de los mejores resultados
     df_porra_desvios_porc['Suma'] = df_porra_desvios_porc.iloc[:, 1:].sum(axis=1, skipna=True)
@@ -691,8 +654,6 @@ def obtener_clasificacion_porc(df_acum_porc, año_spo, *, doce_meses=False):
     df_porra_desvios_porc[['Suma','Media']] = df_porra_desvios_porc[['Suma','Media']].apply(pd.to_numeric, errors='coerce')
     df_porra_desvios_porc = df_porra_desvios_porc.sort_values(by = 'Media')
 
-    print ('df_porra_desvios_porc')
-    print (df_porra_desvios_porc)
     
     #generamos una lista de participantes
     lista_starpowers=df_porra_desvios_porc['nombre'].unique().tolist()
@@ -773,14 +734,12 @@ def obtener_comparativa(nombre_seleccionado, df_porra_desvios_porc, df_omie_omip
     
     #mini df con una fila que el nombre seleccionado
     df_nombre_seleccionado = df_porra_desvios_porc[df_porra_desvios_porc['nombre'] == nombre_seleccionado]
-    #print (df_nombre_seleccionado)
     
 
     #estos son los valores de los desvíos de OMIP frente a OMIE, por meses y en lista
     df_omie_omip = df_omie_omip[df_omie_omip['mes_apuesta'].str.endswith(año_spo)]
     li_desvios_porc_omip = df_omie_omip['dif%_abs'].dropna().to_list()
     
-    #print(li_desvios_porc_omip)
     li_desvios_porc_omip = li_desvios_porc_omip[:num_meses_porra]
     
     
@@ -788,15 +747,11 @@ def obtener_comparativa(nombre_seleccionado, df_porra_desvios_porc, df_omie_omip
     li_desvios_porc_omip = ['omip'] + li_desvios_porc_omip +['']+['']
     #convertimos a dataframe
     df_desvios_porc_omip = pd.DataFrame([li_desvios_porc_omip], columns=df_nombre_seleccionado.columns)
-    print('df_desvios_porc_omip')
-    print(df_desvios_porc_omip)
     df_comp_nombre_omip=pd.concat([df_nombre_seleccionado,df_desvios_porc_omip], ignore_index=True)
     #localizamos las columnas del nombre con NaN
     columns_with_nan = df_comp_nombre_omip.iloc[0].isna()
     #Convertimos a NaN los valores de las columnas None del nombre
-    #print(df_comp_nombre_omip)
     df_comp_nombre_omip.loc[1, columns_with_nan] = np.nan
-    #print(df_comp_nombre_omip)
     df_comp_nombre_omip.iloc[:, 1:num_meses_porra] = df_comp_nombre_omip.iloc[:, 1:num_meses_porra].apply(pd.to_numeric, errors='coerce')
     df_comp_nombre_omip.loc[df_comp_nombre_omip['nombre']=='omip','Suma'] = df_comp_nombre_omip.iloc[1, 1:num_meses_porra].sum(skipna=True)
     df_comp_nombre_omip.loc[df_comp_nombre_omip['nombre']=='omip','Media'] = df_comp_nombre_omip.iloc[1, 1:num_meses_porra].mean(skipna=True)
@@ -805,7 +760,6 @@ def obtener_comparativa(nombre_seleccionado, df_porra_desvios_porc, df_omie_omip
     def calcular_suma_media(df, mes_inicio, mes_fin):
         # Seleccionar las columnas entre el mes de inicio y el mes de fin
         columnas_meses = df.columns.get_loc(mes_inicio),df.columns.get_loc(mes_fin) + 1
-        #print (columnas_meses)
         df.loc[:,'Suma'] = df.iloc[:,columnas_meses[0]:columnas_meses[1]].sum(axis=1,skipna=True) 
         df.loc[:, 'Media'] = df.iloc[:, columnas_meses[0]:columnas_meses[1]].mean(axis=1, skipna=True)   # Crear nuevas columnas con la suma y la media ignorando los NaN
         columnas_a_conservar = ['nombre']+list(df.columns[columnas_meses[0]:columnas_meses[1]]) + ['Suma', 'Media']
@@ -833,8 +787,6 @@ def obtener_comparativa(nombre_seleccionado, df_porra_desvios_porc, df_omie_omip
     media_jugador=df_comp_nombre_omip_melted.iloc[-2,-2]
     media_omip=df_comp_nombre_omip_melted.iloc[-1,-2]
     df_comp_nombre_omip_melted = df_comp_nombre_omip_melted.drop(df_comp_nombre_omip_melted.index[-4:-2])
-    print ('df para comparativa contra OMIP')
-    print( df_comp_nombre_omip_melted)
     return df_comp_nombre_omip_melted, media_jugador, media_omip
 
 
@@ -894,9 +846,6 @@ def filtrar_mes_apuesta(df_omie_diario):
     #ultimo_registro_omie = df_omie_mes_apuesta['datetime'].iloc[-1].date()
     ultimo_registro_omie = df_omie_mes_apuesta['fecha'].iloc[-1].date()
 
-    print('df_omie_mes_apuesta')
-    print(df_omie_mes_apuesta)
-    #print(ultimo_registro) 
 
         
     return ultimo_registro_omie, df_omie_mes_apuesta
@@ -915,8 +864,6 @@ def resultados(df_omie_mes_apuesta): #, dia_seleccion):
     df_ranking_powerrange = df_ranking.copy()
     df_ranking = df_ranking.sort_values(by ='posicion', ascending = True)
 
-    print('df_ranking')
-    print(df_ranking)
 
     #buscamos la posición 1 y la resaltamos
     def resaltar_podio(row):
@@ -1138,7 +1085,6 @@ def omie_mes_apuesta(df_omie_total_mes_select, media_omie, omie_max):
     ##E6550D # Rojo anaranjado (peligro intermedio)
 
     df_omie_total_mes_select['color']=df_omie_total_mes_select['escala'].map(colores)
-    #print(df_omie_total_mes_select)
     valor_asignado_a_rango = {row['valor_asignado']: row['rango'] for _, row in df_limites.iterrows()}
     escala_dia=df_omie_total_mes_select['escala'].unique()
     escala_ordenada_dia = sorted(escala_dia, key=lambda x: valor_asignado_a_rango.get(x, float('inf')), reverse=True)
@@ -1401,7 +1347,6 @@ def obtener_datos_mes_entrega(df_FTB_mensual, mes_entrega, entrega, df_omie_mens
 
     #filtramos hasta el mes anterior al de entrega
     df_FTB_mensual_entrega_menos1 = df_FTB_mensual[(df_FTB_mensual['Mes_Entrega']==mes_entrega) & (df_FTB_mensual['Mes_Fecha']<df_FTB_mensual['Mes_Entrega'])]
-    #print(df_FTB_mensual_entrega_menos1)
     #filtramos hasta el mes de entrega incluido
     df_FTB_mensual_entrega = df_FTB_mensual[(df_FTB_mensual['Mes_Entrega']==mes_entrega) & (df_FTB_mensual['Mes_Fecha']<=df_FTB_mensual['Mes_Entrega'])]
     
@@ -1413,14 +1358,10 @@ def obtener_datos_mes_entrega(df_FTB_mensual, mes_entrega, entrega, df_omie_mens
     omip_entrega=round(df_FTB_mensual_entrega_last3['Precio'].mean(),2)
     omip_entrega_menos1=round(df_FTB_mensual_entrega_last3_menos1['Precio'].mean(),2)
 
-    #print('df_omie_mensual')
-    #print(df_omie_mensual)
 
     #valor dinamico de omie para el mes de la miniporra (mes de entrega)
     df_omie_entrega=df_omie_mensual[df_omie_mensual['mes_apuesta']==entrega]['omie']
 
-    #print('df_omie_entrega')
-    #print(df_omie_entrega)
 
 
     if not df_omie_entrega.empty:
@@ -1429,7 +1370,6 @@ def obtener_datos_mes_entrega(df_FTB_mensual, mes_entrega, entrega, df_omie_mens
         omie_entrega=None
     
     
-    #print(f'omie_entrega: {omie_entrega}')
 
 
     # PRIMER GRÁFICO DE DATOS. EVOLUCIÓN DE OMIP vs OMIE MEDIO
@@ -1571,8 +1511,6 @@ def omie_diario(df_omie_diario, entrega, omip_entrega):
     df_omie_diario_entrega_rango = df_rango_dias_entrega.merge(df_omie_diario_entrega, on = 'fecha', how = 'left')
     df_omie_diario_entrega_rango['omip'] = omip_entrega
 
-    print ('df_omie_diario_entrega_rango')
-    #print (df_omie_diario_entrega_rango)
     
 
     return df_omie_diario_entrega_rango
@@ -1595,8 +1533,6 @@ def obtener_datos_mes_anterior(df_FTB_mensual):
         .drop(columns='Entrega_dt')
         .reset_index(drop=True)
     )
-    print('3 últimos valores OMIP mes anterior')
-    print(df_FTB_mensual_mes_anterior_last3_ordered)
     return df_FTB_mensual_mes_anterior_last3_ordered
 
 

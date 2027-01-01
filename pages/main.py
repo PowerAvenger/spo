@@ -13,7 +13,12 @@ import time
 from datetime import datetime, timedelta
 from threading import Lock
 from zoneinfo import ZoneInfo
-from coberturas import graficar_ahorro_minicober, liquidar_minicober, spot_publicado_del_mes
+from coberturas import (
+    graficar_ahorro_minicober,
+    graficar_spot_minicober,
+    liquidar_minicober,
+    spot_publicado_del_mes,
+)
 
 from gspread.exceptions import GSpreadException
 from requests.exceptions import RequestException
@@ -507,6 +512,7 @@ def mostrar_minicober(cierres):
         f'{estado} · {len(spot)}/{horas_periodo} horas con precio OMIE publicado '
         '· Consumo de 1 MWh por hora para cada participante.'
     )
+    cierres_aplicados = None
     if ranking.empty:
         st.info('No hay participantes elegibles para este mes.')
     else:
@@ -543,13 +549,20 @@ def mostrar_minicober(cierres):
                 index=participantes_mapa.index(usuario) if usuario in participantes_mapa else 0,
                 key='minicober_participante_mapa',
             )
+            detalle = detalle_por_participante[participante]
+            cierres_aplicados = detalle.cierres_aplicados
             st.plotly_chart(
-                graficar_ahorro_minicober(detalle_por_participante[participante], entrega),
+                graficar_ahorro_minicober(detalle.horario, entrega),
                 width='stretch',
                 key='minicober_mapa_ahorro',
             )
         else:
             st.info('El mapa se mostrará cuando haya coberturas aplicadas al mes de entrega.')
+    st.plotly_chart(
+        graficar_spot_minicober(spot, cierres_aplicados),
+        width='stretch',
+        key='minicober_spot_horario',
+    )
     with st.expander('Precios horarios de OMIE utilizados'):
         precios = spot.rename('omie').reset_index()
         precios['hora'] = precios['hora'].dt.strftime('%d/%m/%Y %H:%M (UTC%z)')
@@ -1021,8 +1034,6 @@ valores_omip_last3 = obtener_datos_mes_anterior(df_FTB_mensual)
 combo_omip = valores_omip_last3.set_index('Entrega')['Precio'].to_dict()
 valores_omip = [combo_omip.get(mes) for mes in meses_miniporra]
 
-print('combo omip')
-print(combo_omip)
 
 df_omip = pd.DataFrame({'mes_miniporra' : meses_miniporra,'omip' : valores_omip})
 
@@ -1030,10 +1041,8 @@ df_omip = pd.DataFrame({'mes_miniporra' : meses_miniporra,'omip' : valores_omip}
 if st.session_state.get('mes_miniporra_select') not in meses_miniporra:
     st.session_state.mes_miniporra_select = meses_miniporra_invertidos[0]
 
-print(f'Mes miniporra seleccionado: {st.session_state.mes_miniporra_select}')
 
 st.session_state.omip = df_omip.loc[df_omip['mes_miniporra'] == st.session_state.mes_miniporra_select, 'omip'].values[0]
-#print (st.session_state.omip)
 
 ultimo_registro_omie, df_omie_mes_apuesta = filtrar_mes_apuesta(df_omie_diario)
 #maximo de omie para definir max del ejeY del grafico de omie
@@ -1509,7 +1518,6 @@ with tab5:
 
     ##df_FTB_mensual, di_mesaño, li_entregas_2425, li_mesaño = obtener_meff_mensual(df_FTB)
     
-    print(li_entregas_2425)
     index_mes_porra = (
         li_entregas_2425.index(st.session_state.mes_miniporra_select)
         if st.session_state.mes_miniporra_select in li_entregas_2425
@@ -1520,7 +1528,6 @@ with tab5:
     # seleccion del mes a visualiar la evolución de OMIP
     entrega_seleccion = st.selectbox('Selecciona el mes a visualizar', options = li_entregas_2425, index = index_mes_porra)
     
-    print(f'Mes entrega seleccionado para gráfico OMIP: {entrega_seleccion}')
 
     num_mes_entrega_seleccion = di_mesaño[entrega_seleccion]
     #st.write(df_omie_mensual)
