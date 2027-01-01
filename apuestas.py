@@ -21,6 +21,7 @@ from google.oauth2.service_account import Credentials
 
 ANIOS_SUPERPOWEROMIE = ('2026', '2025', '2024')
 ICONOS_PODIO = {1: '🏆', 2: '🥈', 3: '🥉'}
+MESES_OMIE = ('ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic')
 
 
 #ESTE CÓDIGO ES PARA PERMITIR EL ACCESO A LOS GOOGLE SHEETS DEL DRIVE
@@ -92,6 +93,7 @@ def obtener_apuestas():
 
 
 # SOLO USADO SI HAY PROBLEMAS DE ACCESO AL JSON DE HISTÓRICOS
+@st.cache_data(ttl=3600, max_entries=4, show_spinner=False)
 def download_esios_id(id, fecha_ini, fecha_fin, agrupacion):
         
     token = st.secrets['ESIOS_API_KEY']
@@ -109,30 +111,13 @@ def download_esios_id(id, fecha_ini, fecha_fin, agrupacion):
     datos_origen = response.json()
     
     datos=pd.DataFrame(datos_origen['indicator']['values'])
-    datos = (datos
-        .assign(datetime=lambda vh_: pd #formateamos campo fecha, desde un str con diferencia horaria a un naive
-            .to_datetime(vh_['datetime'],utc=True)  # con la fecha local
-            .dt
-            .tz_convert('Europe/Madrid')
-            .dt
-            .tz_localize(None)
-            ) 
+    return (
+        datos[['datetime', 'value']].rename(columns={'value': 'omie'}).assign(
+            datetime=lambda df: pd.to_datetime(df['datetime'], utc=True, errors='coerce'),
+            omie=lambda df: pd.to_numeric(df['omie'], errors='coerce').round(2),
         )
-    #dataframe con los valores horarios de las tecnologias
-    #lo mezclamos con el spot horario
-    df_spot = datos.copy()
-    df_spot = df_spot.loc[:,['datetime','value']]
-    #df_spot['fecha']=df_spot['datetime'].dt.date
-    #df_spot['hora']=df_spot['datetime'].dt.hour
-    df_spot['mes'] = df_spot['datetime'].dt.month
-    df_spot['año'] = df_spot['datetime'].dt.year
-    #df_spot.set_index('datetime', inplace=True)
-    #df_spot['hora']+=1
-    #df_spot['fecha'] = pd.to_datetime(df_spot['fecha']).dt.date
-    df_spot=df_spot.rename(columns = {'value':'omie'})
-    df_spot['omie'] = df_spot['omie'].round(2)
-    
-    return df_spot
+        .dropna(subset=['datetime', 'omie'])
+    )
 
 
 
@@ -145,6 +130,7 @@ import io
 from googleapiclient.http import MediaIoBaseDownload
 import json
 # LEEMOS JSON CON SPOT Y SSAA DEL DRIVE
+@st.cache_data(ttl=3600, max_entries=1, show_spinner=False)
 def leer_json(file_id, _creds_dict):
     SCOPES = ['https://www.googleapis.com/auth/drive.readonly']
     creds = Credentials.from_service_account_info(_creds_dict, scopes=SCOPES)
@@ -163,7 +149,8 @@ def leer_json(file_id, _creds_dict):
     # Convertir a DataFrame
     datos = pd.DataFrame(datos_json)
     datos['datetime'] = pd.to_datetime(datos['datetime'], utc=True, errors='coerce')
-    datos['datetime'] = datos['datetime'].dt.tz_convert('Europe/Madrid').dt.tz_localize(None)
+    datos['value'] = pd.to_numeric(datos['value'], errors='coerce')
+    datos = datos.dropna(subset=['datetime', 'value'])
     
     if 'id' in datos.columns and 'name' in datos.columns:
         # Datos de SSAA
@@ -173,13 +160,13 @@ def leer_json(file_id, _creds_dict):
         # Datos tipo spot
         datos = datos[['datetime', 'value']]
         
-    return agrupar_omie_diario(datos.rename(columns={'value': 'omie'}))
+    return datos.rename(columns={'value': 'omie'})
 
 
 def agrupar_omie_diario(datos):
     """Reduce los precios disponibles a una media por día peninsular."""
     diario = pd.DataFrame({
-        'fecha': datos['datetime'].dt.normalize(),
+        'fecha': datos['datetime'].dt.tz_convert('Europe/Madrid').dt.tz_localize(None).dt.normalize(),
         'omie': pd.to_numeric(datos['omie'], errors='coerce'),
     }).dropna()
     diario = (
@@ -187,6 +174,28 @@ def agrupar_omie_diario(datos):
         .groupby('fecha', as_index=False)['omie'].mean()
     )
     return diario.assign(año=diario['fecha'].dt.year, mes=diario['fecha'].dt.month)
+
+
+def agrupar_omie_horario(datos):
+    """Calcula el precio por hora física, conservando ambas horas del cambio de otoño."""
+    registros = datos.drop_duplicates('datetime', keep='last').copy()
+    fecha = registros['datetime'].dt.tz_convert('Europe/Madrid').dt.date
+    registros['cuartohorario'] = registros['datetime'].dt.minute.ne(0).groupby(fecha).transform('any')
+    horario = (
+        registros.assign(hora=registros['datetime'].dt.floor('h'))
+        .groupby('hora', as_index=False)
+        .agg(omie=('omie', 'mean'), intervalos=('omie', 'count'), cuartohorario=('cuartohorario', 'any'))
+    )
+    intervalos_esperados = np.where(horario['cuartohorario'], 4, 1)
+    horario = horario.loc[horario['intervalos'].eq(intervalos_esperados), ['hora', 'omie']].copy()
+    horario['hora'] = horario['hora'].dt.tz_convert('Europe/Madrid')
+    return horario
+
+
+def etiqueta_entrega_omie(fechas):
+    return fechas.dt.month.map(dict(enumerate(MESES_OMIE, start=1))) + (
+        '-' + fechas.dt.year.astype(str).str[-2:]
+    )
 
 # NO USADO!!!!!!!!!!!!!
 @st.cache_data
@@ -258,32 +267,38 @@ def cargar_historicos_omip():
         st.session_state.df_historicos_omip['Fecha'].max().date()
     )
 
-@st.cache_data(ttl=3600, max_entries=1, show_spinner='Cargando precios diarios de OMIE…')
-def obtener_omie_diario():
-    """Serie diaria compartida por Coberturas y Predicciones."""
+def obtener_spot_omie(resolucion, *, desde='2024-01-01'):
+    """Comparte el histórico de Drive y recurre a ESIOS con la resolución solicitada."""
     try:
-        df_omie_diario = leer_json(
+        spot = leer_json(
             st.secrets['FILE_ID_SPOT'], st.secrets['GOOGLE_SHEETS_CREDENTIALS'],
         )
+        inicio = pd.Timestamp(desde, tz='Europe/Madrid')
+        spot = spot.loc[spot['datetime'].ge(inicio)]
     except Exception:
-        df_omie_diario = pd.DataFrame()
-    if df_omie_diario.empty:
-        hoy = pd.Timestamp.now(tz='Europe/Madrid').date().isoformat()
+        spot = pd.DataFrame()
+    if spot.empty:
+        hoy = pd.Timestamp.now(tz='Europe/Madrid').date()
         try:
-            datos_esios = download_esios_id('600', '2024-01-01', hoy, 'day')
-            df_omie_diario = agrupar_omie_diario(datos_esios)
+            spot = download_esios_id('600', desde, hoy.isoformat(), resolucion)
         except Exception as exc:
-            raise RuntimeError('No se pudieron cargar los precios diarios de OMIE.') from exc
-        if df_omie_diario.empty:
-            raise RuntimeError('No hay precios diarios de OMIE disponibles.')
-    meses = {1: 'ene', 2: 'feb', 3: 'mar', 4: 'abr', 5: 'may', 6: 'jun', 7: 'jul', 8: 'ago', 9: 'sep', 10: 'oct', 11: 'nov', 12: 'dic'}
-    df_omie_diario['Entrega'] = df_omie_diario['mes'].map(meses)
-    df_omie_diario['Entrega'] = df_omie_diario['Entrega'] + '-' + df_omie_diario['año'].astype(str).str[-2:]
-    df_omie_diario['dia'] = df_omie_diario['fecha'].dt.day
+            raise RuntimeError('No se pudieron cargar los precios de OMIE.') from exc
+        if spot.empty:
+            raise RuntimeError('No hay precios de OMIE disponibles.')
+    return spot
 
-    meses_miniporra = df_omie_diario['Entrega'].unique().tolist()
 
-    return df_omie_diario, meses_miniporra
+def obtener_omie_diario():
+    diario = agrupar_omie_diario(obtener_spot_omie('day'))
+    diario['Entrega'] = etiqueta_entrega_omie(diario['fecha'])
+    diario['dia'] = diario['fecha'].dt.day
+    return diario, diario['Entrega'].unique().tolist()
+
+
+def obtener_omie_horario(*, desde):
+    horario = agrupar_omie_horario(obtener_spot_omie('hour', desde=desde))
+    horario['Entrega'] = etiqueta_entrega_omie(horario['hora'])
+    return horario
     
 def acumular_desvios_por_mes(df_ranking):
     df_acum_porc = df_ranking.pivot(index='nombre', columns='mes_apuesta', values='desvio_%')

@@ -77,10 +77,24 @@ def obtener_primer_mes_elegible(fecha=None):
     return f'{meses[mes - 1]}-{año % 100:02d}'
 
 
+def _hoja_participantes_coberpower():
+    spreadsheet_id = st.secrets['ID_DRIVE_USERS_COBERPOWER']
+    return st.session_state.client.open_by_key(spreadsheet_id).sheet1
+
+
+def cargar_participantes_coberpower():
+    """Lee nombre, primer mes elegible y estado en el orden usado al inscribirse."""
+    columnas = ['nombre', 'primer_mes_elegible', 'estado']
+    filas = _ejecutar_sheets_con_reintentos(
+        lambda: _hoja_participantes_coberpower().get('B2:D'),
+    )
+    registros = [dict(zip(columnas, fila)) for fila in filas if fila and str(fila[0]).strip()]
+    return pd.DataFrame.from_records(registros, columns=columnas)
+
+
 def inscribir_en_coberpower(nombre):
     """Añade al usuario al registro de Coberpower si aún no participa."""
-    spreadsheet_id = st.secrets['ID_DRIVE_USERS_COBERPOWER']
-    worksheet = st.session_state.client.open_by_key(spreadsheet_id).sheet1
+    worksheet = _hoja_participantes_coberpower()
     registros = worksheet.get_all_records()
     df_participantes = pd.DataFrame(registros)
 

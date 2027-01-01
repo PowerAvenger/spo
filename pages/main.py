@@ -4,7 +4,7 @@ import plotly.graph_objects as go
 import math
 from apuestas import (
     autenticar_google_sheets, acceder_google_sheets, normalizar_precio_prediccion,
-    omie_diario, obtener_omie_diario, 
+    omie_diario, obtener_omie_diario, obtener_omie_horario,
     filtrar_mes_apuesta, resultados, omie_mes_apuesta, virtual, resultados_mensuales, obtener_clasificacion_porc, 
     grafico_clasificacion, obtener_comparativa, grafico_comparativo, obtener_omie_omip, grafico_omie_omip, obtener_apuestas,
     obtener_omip_mensual, obtener_datos_mes_entrega, obtener_datos_mes_anterior,
@@ -13,6 +13,7 @@ import time
 from datetime import datetime, timedelta
 from threading import Lock
 from zoneinfo import ZoneInfo
+from coberturas import calcular_ranking_minicober, spot_publicado_del_mes
 
 from gspread.exceptions import GSpreadException
 from requests.exceptions import RequestException
@@ -21,6 +22,8 @@ from requests.exceptions import RequestException
 import base64
 
 MAX_CIERRES_MENSUALES = 3
+ANIO_COBERTURAS = 2027
+SUFIJO_COBERTURAS = f'-{ANIO_COBERTURAS % 100:02d}'
 ZONA_PREDICCIONES = ZoneInfo('Europe/Madrid')
 MESES_PREDICCIONES = (
     'ene', 'feb', 'mar', 'abr', 'may', 'jun',
@@ -31,7 +34,7 @@ if 'client' not in st.session_state:
     st.session_state.client = autenticar_google_sheets()
 
 
-def cargar_cierres():
+def cargar_cierres(*, preparar_escritura=True):
     spreadsheet_id_cierres = st.secrets['ID_DRIVE_COBERTURAS']
     st.session_state.worksheet_cierres = (
         st.session_state.client.open_by_key(spreadsheet_id_cierres).sheet1
@@ -45,7 +48,7 @@ def cargar_cierres():
             st.session_state.df_cierres['precio_cierre'].replace('', pd.NA),
             errors='coerce',
         )
-    if not st.session_state.get('formato_precios_cierres_aplicado', False):
+    if preparar_escritura and not st.session_state.get('formato_precios_cierres_aplicado', False):
         st.session_state.worksheet_cierres.format(
             'E2:E', {'numberFormat': {'type': 'NUMBER', 'pattern': '0.00'}}
         )
@@ -451,20 +454,101 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-try:
-    df_omie_diario, meses_miniporra = obtener_omie_diario()
-except RuntimeError:
-    if not es_cobertura:
-        st.error('No se pudieron cargar los precios diarios de OMIE. Vuelve a intentarlo.')
-        st.stop()
-    df_omie_diario = pd.DataFrame()
-    meses_miniporra = []
+def mostrar_minicober(cierres):
+    from utils.auth import cargar_participantes_coberpower
+
+    try:
+        horario = obtener_omie_horario(desde=f'{ANIO_COBERTURAS}-01-01')
+    except RuntimeError:
+        st.warning('No se pudieron cargar los precios horarios de OMIE. Vuelve a intentarlo.')
+        return
+
+    ahora = pd.Timestamp.now(tz='Europe/Madrid')
+    entregas = horario.loc[
+        horario['Entrega'].str.endswith(SUFIJO_COBERTURAS),
+        'Entrega',
+    ].unique().tolist()
+    if not entregas:
+        st.info('Todavía no hay precios horarios publicados para MiniCober.')
+        return
+
+    col_mes, col_participantes, col_ultimo_dato, col_omie, col_tu_coste = st.columns(5)
+    entrega = col_mes.selectbox('Mes de entrega', options=entregas[::-1], key='minicober_mes_entrega')
+    spot, horas_periodo, mes_completo = spot_publicado_del_mes(horario, entrega, ahora)
+    if spot.empty:
+        st.info('Todavía no hay precios de OMIE publicados para este mes.')
+        return
+
+    try:
+        participantes = cargar_participantes_coberpower()
+        ranking = calcular_ranking_minicober(spot, cierres, participantes, entrega)
+    except (GSpreadException, RequestException, KeyError):
+        st.error('No se pudo leer el registro de participantes de MiniCober.')
+        return
+    except ValueError as exc:
+        st.error(str(exc))
+        return
+
+    separadores_es = str.maketrans(',.', '.,')
+    coste_usuario = ranking.loc[
+        ranking['nombre'].eq(st.session_state.get('nombre')), 'coste_medio',
+    ].dropna()
+    col_participantes.metric('Núm. participantes', len(ranking))
+    col_ultimo_dato.metric('Día del último dato', spot.index[-1].day)
+    col_omie.metric('Media OMIE (€/MWh)', f'{spot.mean():,.2f}'.translate(separadores_es))
+    col_tu_coste.metric(
+        'Tu coste medio (€/MWh)',
+        f'{coste_usuario.iloc[0]:,.2f}'.translate(separadores_es) if not coste_usuario.empty else '—',
+    )
+
+    cerrado = mes_completo and len(spot) == horas_periodo
+    estado = 'Ranking definitivo' if cerrado else 'Ranking provisional'
+    st.caption(
+        f'{estado} · {len(spot)}/{horas_periodo} horas con precio OMIE publicado '
+        '· Consumo de 1 MWh por hora para cada participante.'
+    )
+    if ranking.empty:
+        st.info('No hay participantes elegibles para este mes.')
+    else:
+        ranking_formateado = ranking.style.format(
+            {
+                'posicion': '{:d}',
+                'cubierto': '{:,.1f}',
+                'coste_medio': '{:,.2f}',
+                'coste_total': '{:,.2f}',
+            },
+            decimal=',', thousands='.', na_rep='—',
+        )
+        st.dataframe(
+            ranking_formateado, hide_index=True, width='stretch',
+            column_config={
+                'posicion': 'Posición',
+                'nombre': 'Participante',
+                'cubierto': 'Cubierto medio (%)',
+                'mercado': None,
+                'coste_medio': 'Coste medio (€/MWh)',
+                'coste_total': 'Coste total (€)',
+            },
+        )
+        if ranking['posicion'].isna().any():
+            st.warning('Hay participantes con cierres incompletos o porcentajes fuera de rango.')
+    with st.expander('Precios horarios de OMIE utilizados'):
+        precios = spot.rename('omie').reset_index()
+        precios['hora'] = precios['hora'].dt.strftime('%d/%m/%Y %H:%M (UTC%z)')
+        st.dataframe(
+            precios, hide_index=True, width='stretch',
+            column_config={
+                'hora': 'Hora peninsular',
+                'omie': st.column_config.NumberColumn('OMIE horario (€/MWh)', format='%.2f'),
+            },
+        )
 
 
 if es_cobertura:
     tab_futuros, tab_operar, tab_cierres, tab_minicober = st.tabs(
         ['Futuros', 'Operar', 'Cierres', 'MiniCober']
     )
+    cargar_cierres(preparar_escritura=st.session_state.nombre != 'Invitad@')
 
     with tab_futuros:
         st.info(
@@ -474,7 +558,7 @@ if es_cobertura:
         resumen_futuros = st.container()
 
         df_futuros_2027, indice_entregas, entregas, _ = obtener_omip_mensual()
-        entregas_2027 = [entrega for entrega in entregas if entrega.endswith('-27')]
+        entregas_2027 = [entrega for entrega in entregas if entrega.endswith(SUFIJO_COBERTURAS)]
 
         if not entregas_2027:
             st.warning('No hay futuros mensuales de 2027 disponibles todavía.')
@@ -583,7 +667,7 @@ if es_cobertura:
             )
 
         df_futuros_2027, indice_entregas, entregas, _ = obtener_omip_mensual()
-        entregas_2027 = [entrega for entrega in entregas if entrega.endswith('-27')]
+        entregas_2027 = [entrega for entrega in entregas if entrega.endswith(SUFIJO_COBERTURAS)]
         fecha_cotizacion_operar.markdown(
             f'<div style="font-size:16px; color:#b8c5d6">'
             f'Fecha última cotización OMIP disponible: '
@@ -599,7 +683,6 @@ if es_cobertura:
             cierres_validos = True
             df_cierres_usuario = pd.DataFrame()
             if st.session_state.nombre != 'Invitad@':
-                cargar_cierres()
                 columnas_cierres = [
                     'fecha_operacion', 'nombre', 'entrega', 'porcentaje_cubierto',
                     'precio_cierre', 'fecha_cotizacion',
@@ -704,8 +787,7 @@ if es_cobertura:
             st.info('Regístrate para consultar tus cierres.', icon='ℹ️')
         else:
             _, _, entregas, _ = obtener_omip_mensual()
-            entregas_2027 = [entrega for entrega in entregas if entrega.endswith('-27')]
-            cargar_cierres()
+            entregas_2027 = [entrega for entrega in entregas if entrega.endswith(SUFIJO_COBERTURAS)]
 
             columnas_cierres = [
                 'fecha_operacion', 'nombre', 'entrega', 'porcentaje_cubierto',
@@ -812,29 +894,20 @@ if es_cobertura:
                     )
 
     with tab_minicober:
-        if df_omie_diario.empty:
-            st.warning('No se pudieron cargar los precios diarios de OMIE. Vuelve a intentarlo.')
-        else:
-            entrega_minicober = st.selectbox(
-                'Mes de entrega', options=meses_miniporra[::-1],
-                key='minicober_mes_entrega',
-            )
-            spot_mes = df_omie_diario.loc[
-                df_omie_diario['Entrega'].eq(entrega_minicober), ['fecha', 'omie'],
-            ]
-            st.dataframe(
-                spot_mes, hide_index=True, width='stretch',
-                column_config={
-                    'fecha': st.column_config.DateColumn('Fecha', format='DD/MM/YYYY'),
-                    'omie': st.column_config.NumberColumn('OMIE diario (€/MWh)', format='%.2f'),
-                },
-            )
+        mostrar_minicober(st.session_state.df_cierres)
 
     if st.button('Salir'):
         st.session_state.nombre = None
         st.switch_page('spo.py')
     st.stop()
     
+
+try:
+    df_omie_diario, meses_miniporra = obtener_omie_diario()
+except RuntimeError:
+    st.error('No se pudieron cargar los precios diarios de OMIE. Vuelve a intentarlo.')
+    st.stop()
+
 
 def cargar_apuestas():
     spreadsheet_id_apuestas = st.secrets['ID_DRIVE_APUESTAS']
