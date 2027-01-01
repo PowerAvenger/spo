@@ -3,7 +3,12 @@ import unittest
 import pandas as pd
 
 from apuestas import agrupar_omie_horario
-from coberturas import calcular_ranking_minicober, spot_publicado_del_mes
+from coberturas import (
+    calcular_ranking_minicober,
+    graficar_ahorro_minicober,
+    liquidar_minicober,
+    spot_publicado_del_mes,
+)
 
 
 class MiniCoberTest(unittest.TestCase):
@@ -46,7 +51,7 @@ class MiniCoberTest(unittest.TestCase):
         spot, horas, cerrado = spot_publicado_del_mes(
             horario, 'ene-27', pd.Timestamp('2027-01-01 03:15', tz='Europe/Madrid'),
         )
-        ranking = calcular_ranking_minicober(spot, cierres, participantes, 'ene-27')
+        ranking, detalles = liquidar_minicober(spot, cierres, participantes, 'ene-27')
 
         self.assertEqual(horas, 24)
         self.assertFalse(cerrado)
@@ -56,6 +61,39 @@ class MiniCoberTest(unittest.TestCase):
         self.assertEqual(ranking['coste_medio'].iloc[:3].tolist(), [70.0, 98.0, 100.0])
         self.assertAlmostEqual(ranking['cubierto'].iloc[1], 200 / 3)
         self.assertTrue(pd.isna(ranking['posicion'].iloc[-1]))
+        self.assertEqual(list(detalles), ['Cubierto', 'Mixto'])
+        self.assertEqual(detalles['Mixto']['ahorro'].tolist(), [-12.0, 0.0, 18.0])
+        self.assertEqual(detalles['Mixto']['ahorro'].sum(), spot.sum() - ranking['coste_total'].iloc[1])
+        self.assertEqual(detalles['Mixto']['spot'].tolist(), [80, 100, 120])
+        self.assertEqual(detalles['Mixto']['precio_cobertura'].round(2).tolist(), [100.0, 100.0, 97.5])
+
+    def test_mapa_muestra_todos_los_dias_y_las_dos_horas_del_cambio_de_otoño(self):
+        horas = pd.to_datetime(['2027-10-31 00:00Z', '2027-10-31 01:00Z'], utc=True)
+        detalle = pd.DataFrame(
+            {'spot': [80.0, 110.0], 'precio_cobertura': [100.0, 80.0], 'ahorro': [-10.0, 15.0]},
+            index=horas.tz_convert('Europe/Madrid'),
+        )
+
+        figura = graficar_ahorro_minicober(detalle, 'oct-27')
+        mapa = figura.data[0]
+
+        self.assertEqual(list(mapa.x), list(range(1, 32)))
+        self.assertEqual(list(mapa.y), ['1', '2', '3', '3 (2.ª)', *map(str, range(4, 25))])
+        self.assertTrue(pd.isna(mapa.z[0][0]))
+        self.assertEqual(mapa.z[list(mapa.y).index('3')][-1], -10.0)
+        self.assertEqual(mapa.z[list(mapa.y).index('3 (2.ª)')][-1], 15.0)
+        self.assertEqual((mapa.zmin, mapa.zmax), (-15.0, 15.0))
+        self.assertEqual(figura.layout.hoverlabel.font.size, 18)
+        self.assertEqual(
+            mapa.customdata[list(mapa.y).index('3')][-1],
+            '<b>31/10/2027 02:00 CEST</b><br>Precio spot: 80,00 €/MWh'
+            '<br>Precio medio cobertura: 100,00 €/MWh<br>Ahorro frente a OMIE: -10,00 €',
+        )
+        self.assertEqual(
+            mapa.customdata[list(mapa.y).index('3 (2.ª)')][-1],
+            '<b>31/10/2027 02:00 CET</b><br>Precio spot: 110,00 €/MWh'
+            '<br>Precio medio cobertura: 80,00 €/MWh<br>Ahorro frente a OMIE: +15,00 €',
+        )
 
     def test_incluye_tambien_las_horas_publicadas_de_mañana(self):
         horario = pd.DataFrame({

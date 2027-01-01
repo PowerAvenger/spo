@@ -1,6 +1,7 @@
 """Liquidación horaria de las coberturas mensuales de Coberpower."""
 
 import pandas as pd
+import plotly.graph_objects as go
 
 from apuestas import entrega_mensual_a_fecha
 
@@ -22,8 +23,8 @@ def spot_publicado_del_mes(spot_horario, entrega, ahora):
     return spot, horas_periodo, ahora >= fin
 
 
-def calcular_ranking_minicober(spot, cierres, participantes, entrega):
-    """Liquida 1 MWh por hora disponible para cada participante elegible."""
+def liquidar_minicober(spot, cierres, participantes, entrega):
+    """Calcula el ranking y el ahorro horario usando la misma liquidación de 1 MWh por hora."""
     mes = entrega_mensual_a_fecha(entrega)
     mes_elegible = pd.to_datetime(participantes['primer_mes_elegible'].map(entrega_mensual_a_fecha))
     estado = participantes['estado'].astype('string').str.strip().str.upper().replace('', pd.NA)
@@ -53,6 +54,7 @@ def calcular_ranking_minicober(spot, cierres, participantes, entrega):
     por_participante = {nombre: grupo for nombre, grupo in cierres.groupby('nombre')}
 
     filas = []
+    detalle_por_participante = {}
     for nombre in nombres:
         operaciones = por_participante.get(nombre, cierres.iloc[0:0])
         porcentajes = operaciones['porcentaje_cubierto']
@@ -72,6 +74,13 @@ def calcular_ranking_minicober(spot, cierres, participantes, entrega):
             coste.loc[horas_cubiertas] += fraccion * (operacion.precio_cierre - spot.loc[horas_cubiertas])
 
         cobertura_media = cubierto.mean() * 100
+        if cubierto.gt(0).any():
+            coste_cubierto = coste - spot * (1 - cubierto)
+            detalle_por_participante[nombre] = pd.DataFrame({
+                'spot': spot,
+                'precio_cobertura': coste_cubierto / cubierto.where(cubierto.gt(0)),
+                'ahorro': spot - coste,
+            })
         filas.append({
             'nombre': nombre,
             'cubierto': cobertura_media,
@@ -84,4 +93,76 @@ def calcular_ranking_minicober(spot, cierres, participantes, entrega):
     ranking = pd.DataFrame(filas, columns=columnas).sort_values(['coste_total', 'nombre'])
     costes = pd.to_numeric(ranking['coste_total'])
     ranking.insert(0, 'posicion', costes.round(2).rank(method='min').astype('Int64'))
+    return ranking, detalle_por_participante
+
+
+def calcular_ranking_minicober(spot, cierres, participantes, entrega):
+    ranking, _ = liquidar_minicober(spot, cierres, participantes, entrega)
     return ranking
+
+
+def graficar_ahorro_minicober(detalle_horario, entrega):
+    inicio = entrega_mensual_a_fecha(entrega).tz_localize(ZONA_ENTREGA)
+    fin = inicio + pd.DateOffset(months=1)
+    horas_mes = pd.date_range(inicio, fin, freq='h', inclusive='left')
+    dias = list(range(1, inicio.days_in_month + 1))
+    horas_locales = horas_mes.tz_localize(None)
+    horas_repetidas = horas_locales.duplicated()
+    datos = detalle_horario.reindex(horas_mes).assign(
+        dia=horas_mes.day,
+        periodo_horario=horas_mes.hour + 1,
+        instante=horas_mes.strftime('%d/%m/%Y %H:%M'),
+    )
+    datos['hora'] = datos['periodo_horario'].astype(str)
+    datos.loc[horas_repetidas, 'hora'] += ' (2.ª)'
+    horas_ambiguas = horas_locales.duplicated(keep=False)
+    datos.loc[horas_ambiguas, 'instante'] = horas_mes[horas_ambiguas].strftime('%d/%m/%Y %H:%M %Z')
+    separadores_es = str.maketrans(',.', '.,')
+
+    def formatear_precio(valor):
+        return f'{valor:,.2f}'.translate(separadores_es) + ' €/MWh'
+
+    precios_spot = datos['spot'].map(formatear_precio, na_action='ignore')
+    precios_cobertura = datos['precio_cobertura'].map(formatear_precio, na_action='ignore')
+    diferenciales = datos['ahorro'].map(
+        lambda valor: f'{valor:+,.2f}'.translate(separadores_es), na_action='ignore',
+    )
+    datos['detalle'] = (
+        '<b>' + datos['instante'] + '</b><br>Precio spot: ' + precios_spot
+        + '<br>Precio medio cobertura: ' + precios_cobertura.fillna('—')
+        + '<br>Ahorro frente a OMIE: ' + diferenciales + ' €'
+    )
+    horas = datos.sort_values('periodo_horario', kind='stable')['hora'].unique().tolist()
+    matriz_ahorro = datos.pivot(index='hora', columns='dia', values='ahorro').reindex(
+        index=horas, columns=dias,
+    )
+    matriz_detalle = datos.pivot(index='hora', columns='dia', values='detalle').reindex(
+        index=horas, columns=dias,
+    )
+    limite = max(0.01, datos['ahorro'].abs().max())
+    figura = go.Figure(go.Heatmap(
+        x=dias,
+        y=horas,
+        z=matriz_ahorro.to_numpy(),
+        customdata=matriz_detalle.to_numpy(),
+        zmin=-limite,
+        zmax=limite,
+        colorscale=[[0, '#dc2626'], [0.5, '#394352'], [1, '#22c55e']],
+        colorbar=dict(title='Ahorro (€)', tickformat='+.2f'),
+        xgap=2,
+        ygap=2,
+        hoverongaps=False,
+        hovertemplate='%{customdata}<extra></extra>',
+    ))
+    figura.update_layout(
+        height=550,
+        margin=dict(l=55, r=15, t=15, b=55),
+        separators=',.',
+        hoverlabel=dict(font=dict(size=18)),
+        xaxis=dict(title='Día del mes de entrega', tickmode='array', tickvals=dias),
+        yaxis=dict(
+            title='Hora peninsular', type='category', autorange='reversed',
+            categoryorder='array', categoryarray=horas, tickmode='array', tickvals=horas,
+        ),
+    )
+    return figura

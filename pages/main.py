@@ -13,7 +13,7 @@ import time
 from datetime import datetime, timedelta
 from threading import Lock
 from zoneinfo import ZoneInfo
-from coberturas import calcular_ranking_minicober, spot_publicado_del_mes
+from coberturas import graficar_ahorro_minicober, liquidar_minicober, spot_publicado_del_mes
 
 from gspread.exceptions import GSpreadException
 from requests.exceptions import RequestException
@@ -481,7 +481,7 @@ def mostrar_minicober(cierres):
 
     try:
         participantes = cargar_participantes_coberpower()
-        ranking = calcular_ranking_minicober(spot, cierres, participantes, entrega)
+        ranking, detalle_por_participante = liquidar_minicober(spot, cierres, participantes, entrega)
     except (GSpreadException, RequestException, KeyError):
         st.error('No se pudo leer el registro de participantes de MiniCober.')
         return
@@ -532,6 +532,24 @@ def mostrar_minicober(cierres):
         )
         if ranking['posicion'].isna().any():
             st.warning('Hay participantes con cierres incompletos o porcentajes fuera de rango.')
+        participantes_mapa = [
+            nombre for nombre in ranking['nombre'] if nombre in detalle_por_participante
+        ]
+        if participantes_mapa:
+            usuario = st.session_state.get('nombre')
+            participante = st.selectbox(
+                'Participante',
+                options=participantes_mapa,
+                index=participantes_mapa.index(usuario) if usuario in participantes_mapa else 0,
+                key='minicober_participante_mapa',
+            )
+            st.plotly_chart(
+                graficar_ahorro_minicober(detalle_por_participante[participante], entrega),
+                width='stretch',
+                key='minicober_mapa_ahorro',
+            )
+        else:
+            st.info('El mapa se mostrará cuando haya coberturas aplicadas al mes de entrega.')
     with st.expander('Precios horarios de OMIE utilizados'):
         precios = spot.rename('omie').reset_index()
         precios['hora'] = precios['hora'].dt.strftime('%d/%m/%Y %H:%M (UTC%z)')
